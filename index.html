@@ -473,10 +473,12 @@
       const titleLow = (asg.title || "").toLowerCase();
       return t === "daily review" || titleLow.includes("check-in") || titleLow.includes("daily review") || titleLow.includes("review check");
     }
+    function isCompletionOnlyAssessment(asg) {
+      return isDailyReviewItem(asg); // Daily Review / Check-Ins are graded for completion
+    }
     function isGradedAssessment(asg) {
-      const t = (asg.type || "").toLowerCase();
-      if (t === "homework" || isDailyReviewItem(asg)) return false;
-      return true; // Quiz, Test, Project, Extra Credit are graded
+      // Homework, Quiz, Test, Project, Extra Credit are graded for accuracy; Daily Review Check-Ins are graded for completion
+      return true;
     }
 
     // Date-lock check: assignments with lockUntilDate enabled cannot be opened by students until dueDate
@@ -1132,18 +1134,29 @@
       }
 
       const answers = collectCurrentAnswers(asg);
+      const isCompletionOnly = isCompletionOnlyAssessment(asg);
       let earned = 0, total = 0, manual = false; const qScores = {};
       asg.questions.forEach(q => {
         const pts = Number(q.points) || 0; total += pts; const val = (answers[q.id] || "").trim();
-        if (q.type === "mcq" || q.type === "tf") { qScores[q.id] = val === String(q.correctAnswer) ? pts : 0; earned += qScores[q.id]; }
-        else if (q.type === "graph") { qScores[q.id] = evaluateGraphAnswer(q, val) ? pts : 0; earned += qScores[q.id]; }
-        else { manual = true; qScores[q.id] = (q.type === "fill" && q.correctAnswer && val.toLowerCase() === q.correctAnswer.trim().toLowerCase()) ? pts : 0; earned += qScores[q.id]; }
+        if (isCompletionOnly) {
+          qScores[q.id] = pts;
+          earned += pts;
+        } else if (q.type === "mcq" || q.type === "tf") {
+          qScores[q.id] = val === String(q.correctAnswer) ? pts : 0; earned += qScores[q.id];
+        } else if (q.type === "graph") {
+          qScores[q.id] = evaluateGraphAnswer(q, val) ? pts : 0; earned += qScores[q.id];
+        } else {
+          manual = true; qScores[q.id] = (q.type === "fill" && q.correctAnswer && val.toLowerCase() === q.correctAnswer.trim().toLowerCase()) ? pts : 0; earned += qScores[q.id];
+        }
       });
       if (!appState.submissions) appState.submissions = {};
       appState.submissions[subKey] = {
-        studentId: authenticatedStudentId, assignmentId: id, status: manual ? "needs_review" : "graded",
+        studentId: authenticatedStudentId, assignmentId: id, status: (!isCompletionOnly && manual) ? "needs_review" : "graded",
         answers, projectLink: linkVal, uploadedFileName: fileName, uploadedFileData: fileData,
-        questionScores: qScores, earnedPoints: earned, totalPoints: total, parentFeedback: prev.parentFeedback || "",
+        questionScores: qScores, earnedPoints: earned, totalPoints: total,
+        parentFeedback: prev.parentFeedback || "",
+        questionFeedback: prev.questionFeedback || {},
+        reopenedForRedo: false,
         violations: strictSession.violations.length ? strictSession.violations : (prev.violations || []),
         submittedAt: new Date().toISOString()
       };
@@ -1234,7 +1247,27 @@
       parentSubjectTab = subj; parentSubjectEditorMode = null; saveState(existing ? "Assignment updated!" : "Assignment saved!");
     };
 
-    window.reopenAssignmentSubmission = (subKey) => { if (isObserverMode) return; if (!confirm("Reopen this assignment?")) return; delete appState.submissions[subKey]; activeReviewKey = null; saveState("Assignment reopened!"); };
+    window.reopenAssignmentSubmission = (subKey) => {
+      if (isObserverMode) return;
+      const sub = (appState.submissions || {})[subKey];
+      if (!sub) return;
+      if (!confirm("Reopen this assignment for revision? The student's existing answers and your feedback will stay saved so they can review and edit their work.")) return;
+      const overallFbEl = document.getElementById("grade_parent_feedback");
+      if (overallFbEl) sub.parentFeedback = overallFbEl.value.trim();
+      const asg = (appState.assignments || []).find(a => a.id === sub.assignmentId);
+      if (asg) {
+        if (!sub.questionFeedback) sub.questionFeedback = {};
+        asg.questions.forEach(q => {
+          const qFbEl = document.getElementById(`grade_q_fb_${q.id}`);
+          if (qFbEl) sub.questionFeedback[q.id] = qFbEl.value.trim();
+        });
+      }
+      sub.status = "in_progress";
+      sub.reopenedForRedo = true;
+      sub.reopenedAt = new Date().toISOString();
+      activeReviewKey = null;
+      saveState("Reopened for revision (student work & feedback preserved)!");
+    };
     window.resetLessonCompletion = (lessonId, stuId) => { if (isObserverMode) return; const l = appState.lessons.find(x => x.id === lessonId); if (l?.completedBy) delete l.completedBy[stuId]; if (l?.checkPassedBy) delete l.checkPassedBy[stuId]; saveState("Lesson reopened!"); };
     window.startEditScheduleBlock = (id) => {
       if (isObserverMode) return;
@@ -1267,11 +1300,31 @@
     window.saveSubjectSyllabus = (e) => { e.preventDefault(); if (isObserverMode) return; const subj = parentSyllabusSubject; appState.settings.subjectDetails[subj] = { currentUnit: document.getElementById("syl_unit").value.trim(), syllabus: document.getElementById("syl_text").value.trim() }; saveState(`Saved ${subj} syllabus!`); };
     window.toggleVerifyActivity = (id) => { if (isObserverMode) return; const a = appState.activityLogs.find(x => x.id === id); if (a) { a.verifiedByParent = !a.verifiedByParent; saveState("Updated!"); } };
     window.deleteItem = (kind, id) => { if (isObserverMode) return; if (!confirm("Delete this item?")) return; if (kind === "lesson") appState.lessons = appState.lessons.filter(l => l.id !== id); else { appState.assignments = appState.assignments.filter(a => a.id !== id); Object.keys(appState.submissions || {}).forEach(k => { if (k.endsWith("_" + id)) delete appState.submissions[k]; }); } saveState("Deleted!"); };
-    window.saveParentGradeReview = (subKey) => {
+    window.saveParentGradeReview = (subKey, reopenAfter = false) => {
       if (isObserverMode) return;
       const sub = appState.submissions[subKey], asg = appState.assignments.find(a => a.id === sub.assignmentId); let earned = 0;
-      asg.questions.forEach(q => { const pts = Math.max(0, Math.min(Number(q.points), Number(document.getElementById(`grade_q_${q.id}`).value) || 0)); sub.questionScores[q.id] = pts; earned += pts; });
-      sub.earnedPoints = earned; sub.parentFeedback = document.getElementById("grade_parent_feedback").value.trim(); sub.status = "graded"; activeReviewKey = null; saveState("Grade finalized!");
+      if (!sub.questionFeedback) sub.questionFeedback = {};
+      asg.questions.forEach(q => {
+        const pts = Math.max(0, Math.min(Number(q.points), Number(document.getElementById(`grade_q_${q.id}`).value) || 0));
+        sub.questionScores[q.id] = pts;
+        earned += pts;
+        const qFbEl = document.getElementById(`grade_q_fb_${q.id}`);
+        if (qFbEl) sub.questionFeedback[q.id] = qFbEl.value.trim();
+      });
+      sub.earnedPoints = earned;
+      sub.parentFeedback = document.getElementById("grade_parent_feedback").value.trim();
+      if (reopenAfter) {
+        sub.status = "in_progress";
+        sub.reopenedForRedo = true;
+        sub.reopenedAt = new Date().toISOString();
+        activeReviewKey = null;
+        saveState("Feedback saved & assignment reopened for student revision!");
+      } else {
+        sub.status = "graded";
+        sub.reopenedForRedo = false;
+        activeReviewKey = null;
+        saveState("Grade & per-question feedback saved!");
+      }
     };
     window.addNewStudent = (e) => { e.preventDefault(); if (isObserverMode) return; const name = document.getElementById("new_stu_name").value.trim(); if (!name) return; const subjs = document.getElementById("new_stu_subjects").value.split(",").map(s => s.trim()).filter(Boolean); appState.settings.students.push({ id: "stu_" + Date.now(), name, gradeLevel: document.getElementById("new_stu_grade").value.trim() || "8th Grade", email: document.getElementById("new_stu_email").value.trim().toLowerCase(), subjects: subjs.length ? subjs : [...DEFAULT_SUBJECTS] }); saveState(`Added ${name}!`); };
     window.updateStudentInfo = (id) => { if (isObserverMode) return; const stu = appState.settings.students.find(s => s.id === id); if (!stu) return; stu.name = document.getElementById(`edit_stu_name_${id}`).value.trim() || stu.name; stu.gradeLevel = document.getElementById(`edit_stu_grade_${id}`).value.trim() || stu.gradeLevel; stu.email = document.getElementById(`edit_stu_email_${id}`).value.trim().toLowerCase(); const subjs = document.getElementById(`edit_stu_subjects_${id}`).value.split(",").map(s => s.trim()).filter(Boolean); if (subjs.length) stu.subjects = subjs; saveState(`Saved ${stu.name}'s profile!`); };
@@ -1505,19 +1558,17 @@
         if (!subjectStats[a.subject]) subjectStats[a.subject] = { earned: 0, total: 0, count: 0, practiceDone: 0, todoCount: 0, submittedItems: [], todoItems: [] };
         const sub = subs[getSubKey(student.id, a.id)];
         const maxPts = a.questions.reduce((acc, q) => acc + Number(q.points || 0), 0);
-        const gradedFlag = isGradedAssessment(a);
+        const isCompOnly = isCompletionOnlyAssessment(a);
         if (sub && ["graded", "needs_review"].includes(sub.status)) {
-          if (gradedFlag) {
-            subjectStats[a.subject].earned += Number(sub.earnedPoints || 0);
-            subjectStats[a.subject].total += Number(sub.totalPoints || maxPts);
-            subjectStats[a.subject].count += 1;
-          } else {
-            subjectStats[a.subject].practiceDone += 1;
-          }
-          subjectStats[a.subject].submittedItems.push({ asg: a, sub, isGraded: gradedFlag });
+          const itemTotal = Number(sub.totalPoints || maxPts);
+          const itemEarned = isCompOnly ? itemTotal : Number(sub.earnedPoints || 0);
+          subjectStats[a.subject].earned += itemEarned;
+          subjectStats[a.subject].total += itemTotal;
+          subjectStats[a.subject].count += 1;
+          subjectStats[a.subject].submittedItems.push({ asg: a, sub, isCompletionOnly: isCompOnly });
         } else {
           subjectStats[a.subject].todoCount += 1;
-          subjectStats[a.subject].todoItems.push({ asg: a, status: sub?.status || "not_started", isGraded: gradedFlag });
+          subjectStats[a.subject].todoItems.push({ asg: a, status: sub?.status || "not_started", reopened: Boolean(sub?.reopenedForRedo) });
         }
       });
 
@@ -1580,17 +1631,18 @@
                     <div class="mt-3 space-y-2">
                       <p class="text-[11px] font-extrabold uppercase text-sage-700">✓ Submitted &amp; Graded (${st.submittedItems.length})</p>
                       ${st.submittedItems.length === 0 ? `<p class="text-xs text-slate-400 italic">No graded work yet.</p>` : ''}
-                      ${st.submittedItems.map(({ asg, sub, isGraded }) => {
-                        const itemPct = sub.totalPoints > 0 ? Math.round((sub.earnedPoints / sub.totalPoints) * 100) : 0;
+                      ${st.submittedItems.map(({ asg, sub, isCompletionOnly }) => {
+                        const dispEarned = isCompletionOnly ? sub.totalPoints : sub.earnedPoints;
+                        const itemPct = sub.totalPoints > 0 ? Math.round((dispEarned / sub.totalPoints) * 100) : 100;
                         const sk = getSubKey(student.id, asg.id);
                         return `
                           <div class="p-2.5 rounded-xl bg-sage-50/70 border border-sage-100 text-xs space-y-1">
                             <div class="flex justify-between items-center gap-2">
                               <span class="font-bold text-ink truncate">${asg.title}</span>
-                              <span class="font-extrabold ${isGraded ? 'text-sage-700' : 'text-slate-500'} shrink-0">${isGraded ? `${sub.earnedPoints}/${sub.totalPoints} (${itemPct}%)` : '✓ Ungraded Practice'}</span>
+                              <span class="font-extrabold text-sage-700 shrink-0">${isCompletionOnly ? '✓ Complete (100%)' : `${sub.earnedPoints}/${sub.totalPoints} (${itemPct}%)`}</span>
                             </div>
                             <div class="flex items-center justify-between">
-                              <span class="text-[11px] text-slate-500">${!isGraded ? 'Practice Completed (Not in Grade Avg)' : (sub.status === 'graded' ? 'Graded' : 'Awaiting Parent Review')}</span>
+                              <span class="text-[11px] text-slate-500">${isCompletionOnly ? 'Completion Credit' : (sub.status === 'graded' ? 'Graded for Accuracy' : 'Awaiting Parent Review')}</span>
                               ${isParentView
                                 ? `<button type="button" onclick="openSubmissionReview('${sk}')" class="text-[11px] font-bold text-tealhub-600 underline">View Details →</button>`
                                 : `<button type="button" onclick="openAssignment('${asg.id}')" class="text-[11px] font-bold text-tealhub-600 underline">View Work &amp; Feedback →</button>`}
@@ -1799,7 +1851,7 @@
       const activeList = lists[assignmentFilterTab] || [];
       return `<div class="space-y-5"><div class="flex flex-wrap gap-2">${[{ id: "todo", label: "To-Do", count: lists.todo.length }, { id: "in_progress", label: "In Progress", count: lists.in_progress.length }, { id: "completed", label: "Completed", count: lists.completed.length }].map(t => `<button type="button" onclick="assignmentFilterTab='${t.id}'; render();" class="px-4 py-2 rounded-2xl text-xs font-bold ${assignmentFilterTab === t.id ? 'bg-tealhub-500 text-white' : 'bg-white text-slate-600'}">${t.label} (${t.count})</button>`).join("")}</div><div class="space-y-4">${activeList.map(asg => {
         const sub = (appState.submissions || {})[getSubKey(student.id, asg.id)], isDone = sub && ["graded","needs_review"].includes(sub.status), reqUp = isWorkUploadRequired(asg), locked = isAssignmentDateLocked(asg, student.id);
-        return `<div class="bg-white rounded-3xl p-6 shadow-sm flex flex-wrap justify-between items-center gap-4"><div><div class="flex flex-wrap items-center gap-2 mb-1"><span class="text-xs font-bold uppercase text-tealhub-600">${asg.subject} • ${asg.type}</span>${asg.strictMode ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-50 text-red-700">🔒 Strict Mode</span>` : ''}${reqUp ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amberwarm-100 text-amberwarm-600">📎 PDF / Work Upload Required</span>` : ''}${locked ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700">🔒 Locked Until ${asg.dueDate}</span>` : ''}</div><h4 class="text-lg font-display font-extrabold text-ink">${asg.title}</h4><span class="text-xs text-slate-500">Due <strong>${asg.dueDate || 'N/A'}</strong></span>${sub?.parentFeedback ? `<p class="text-xs text-amberwarm-600 font-semibold mt-1">💬 Teacher Feedback: ${sub.parentFeedback}</p>` : ''}</div>${locked ? `<span class="px-5 py-2.5 rounded-xl bg-slate-200 text-slate-600 text-xs font-bold">🔒 Available ${asg.dueDate}</span>` : `<button type="button" onclick="openAssignment('${asg.id}')" class="px-5 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-bold">${isDone ? `${sub.earnedPoints}/${sub.totalPoints} pts (View)` : 'Open'}</button>`}</div>`;
+        return `<div class="bg-white rounded-3xl p-6 shadow-sm flex flex-wrap justify-between items-center gap-4"><div><div class="flex flex-wrap items-center gap-2 mb-1"><span class="text-xs font-bold uppercase text-tealhub-600">${asg.subject} • ${asg.type}</span>${asg.strictMode ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-50 text-red-700">🔒 Strict Mode</span>` : ''}${reqUp ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amberwarm-100 text-amberwarm-600">📎 PDF / Work Upload Required</span>` : ''}${sub?.reopenedForRedo && !isDone ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded bg-amberwarm-100 text-amberwarm-600">↺ Returned for Revision</span>` : ''}${locked ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700">🔒 Locked Until ${asg.dueDate}</span>` : ''}</div><h4 class="text-lg font-display font-extrabold text-ink">${asg.title}</h4><span class="text-xs text-slate-500">Due <strong>${asg.dueDate || 'N/A'}</strong></span>${sub?.parentFeedback ? `<p class="text-xs text-amberwarm-600 font-semibold mt-1">💬 Teacher Feedback: ${sub.parentFeedback}</p>` : ''}</div>${locked ? `<span class="px-5 py-2.5 rounded-xl bg-slate-200 text-slate-600 text-xs font-bold">🔒 Available ${asg.dueDate}</span>` : `<button type="button" onclick="openAssignment('${asg.id}')" class="px-5 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-bold">${isDone ? `${sub.earnedPoints}/${sub.totalPoints} pts (View)` : 'Open'}</button>`}</div>`;
       }).join("") || '<div class="bg-white rounded-3xl p-10 text-center text-sm text-slate-500">No assignments here.</div>'}</div></div>`;
     }
 
@@ -1999,13 +2051,23 @@
           <div class="bg-white rounded-3xl p-6 shadow-sm mb-6">
             <span class="text-xs font-bold uppercase text-tealhub-600">${asg.subject} • ${asg.type}</span>
             <h1 class="text-2xl font-display font-extrabold mt-1">${asg.title}</h1>
+            ${!isSub && sub?.reopenedForRedo ? `
+              <div class="mt-4 p-4 rounded-2xl bg-amberwarm-50 border-2 border-amberwarm-400 space-y-1.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-display font-extrabold text-amberwarm-600 text-sm">↺ Reopened for Revision — Your Previous Answers Are Saved Below</span>
+                  ${sub.totalPoints > 0 ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white border border-amberwarm-400/40 text-ink">Previous Score: ${sub.earnedPoints} / ${sub.totalPoints}</span>` : ''}
+                </div>
+                <p class="text-xs text-slate-700">Review your teacher's notes below, update your answers on any questions you missed, and click <strong>Submit ✓</strong> again.</p>
+                ${sub.parentFeedback ? `<p class="text-sm text-ink font-semibold bg-white p-3 rounded-xl border border-amberwarm-400/40 mt-2">💬 Overall Teacher Note: ${sub.parentFeedback}</p>` : ''}
+              </div>
+            ` : ''}
             ${isSub ? `
               <div class="mt-4 p-4 rounded-2xl bg-sage-50 flex justify-between items-center">
                 <div>
-                  <span class="font-bold text-sage-700 block">${isGradedAssessment(asg) ? 'Graded Score Summary' : 'Practice Check (Ungraded)'}</span>
-                  <span class="text-xs text-slate-600">${!isGradedAssessment(asg) ? 'Completed for mastery practice — does not affect course grade' : (sub.status === 'graded' ? 'Graded & Finalized' : 'Submitted — Awaiting Parent Review')}</span>
+                  <span class="font-bold text-sage-700 block">${isCompletionOnlyAssessment(asg) ? 'Daily Check-In — Graded for Completion' : 'Graded for Accuracy'}</span>
+                  <span class="text-xs text-slate-600">${isCompletionOnlyAssessment(asg) ? 'Full completion credit earned' : (sub.status === 'graded' ? 'Graded & Finalized' : 'Submitted — Awaiting Parent Review')}</span>
                 </div>
-                <span class="text-xl sm:text-2xl font-extrabold">${isGradedAssessment(asg) ? `${sub.earnedPoints} / ${sub.totalPoints} (${sub.totalPoints > 0 ? Math.round((sub.earnedPoints/sub.totalPoints)*100) : 0}%)` : `✓ ${sub.earnedPoints}/${sub.totalPoints} Practice`}</span>
+                <span class="text-xl sm:text-2xl font-extrabold">${isCompletionOnlyAssessment(asg) ? `✓ Complete (${sub.totalPoints}/${sub.totalPoints})` : `${sub.earnedPoints} / ${sub.totalPoints} (${sub.totalPoints > 0 ? Math.round((sub.earnedPoints/sub.totalPoints)*100) : 0}%)`}</span>
               </div>
               ${sub.parentFeedback ? `
                 <div class="mt-3 p-4 rounded-2xl bg-amberwarm-50 border border-amberwarm-400/50">
@@ -2015,7 +2077,7 @@
               ` : ''}
             ` : ''}
           </div>
-          <div class="space-y-4">${asg.questions.map((q, idx) => `<div class="bg-white rounded-3xl p-6 shadow-sm"><div class="flex justify-between gap-4 mb-3"><p class="font-semibold"><span class="text-tealhub-600 font-extrabold mr-1">${idx+1}.</span> ${formatMathOption(q.prompt)}</p><span class="text-xs font-bold bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">${isSub ? `${sub.questionScores?.[q.id]??0} / ${q.points} pts` : `${q.points} pts`}</span></div>${q.type==="mcq"?`<div class="space-y-2">${q.options.map((o,oi)=>`<label class="flex items-center gap-3 p-3 rounded-xl border ${isSub && String(oi)===String(q.correctAnswer) ? 'border-emerald-500 bg-emerald-50/50' : ''} cursor-pointer"><input type="radio" name="ans_${q.id}" value="${oi}" ${String(saved[q.id]??"")===String(oi)?'checked':''} ${isSub?'disabled':''}/><span>${formatMathOption(o)}</span></label>`).join("")}</div>`:q.type==="tf"?`<div class="flex gap-3">${["True","False"].map(v=>`<label class="flex-1 p-3 rounded-xl border flex justify-center gap-2"><input type="radio" name="ans_${q.id}" value="${v}" ${saved[q.id]===v?'checked':''} ${isSub?'disabled':''}/>${v}</label>`).join("")}</div>`:q.type==="graph"?renderInteractiveCoordinateGrid(q.id, isSub ? parseGraphPoints(saved[q.id]) : (studentGraphDrafts[q.id] || []), q.graphMode || "line", isSub, isSub && q.graphMode !== "line" ? parseGraphPoints(q.correctAnswer) : null):q.type==="fill"?`<input id="ans_${q.id}" value="${(saved[q.id]||"").replace(/"/g,'&quot;')}" ${isSub?'disabled':''} class="w-full px-4 py-2.5 rounded-xl border text-sm"/>`:`<textarea id="ans_${q.id}" rows="4" ${isSub?'disabled':''} class="w-full px-4 py-3 rounded-xl border text-sm">${saved[q.id]||""}</textarea>`}</div>`).join("")}</div>
+          <div class="space-y-4">${asg.questions.map((q, idx) => `<div class="bg-white rounded-3xl p-6 shadow-sm"><div class="flex justify-between gap-4 mb-3"><p class="font-semibold"><span class="text-tealhub-600 font-extrabold mr-1">${idx+1}.</span> ${formatMathOption(q.prompt)}</p><span class="text-xs font-bold bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">${isSub ? `${sub.questionScores?.[q.id]??0} / ${q.points} pts` : `${q.points} pts`}</span></div>${q.type==="mcq"?`<div class="space-y-2">${q.options.map((o,oi)=>`<label class="flex items-center gap-3 p-3 rounded-xl border ${isSub && String(oi)===String(q.correctAnswer) ? 'border-emerald-500 bg-emerald-50/50' : ''} cursor-pointer"><input type="radio" name="ans_${q.id}" value="${oi}" ${String(saved[q.id]??"")===String(oi)?'checked':''} ${isSub?'disabled':''}/><span>${formatMathOption(o)}</span></label>`).join("")}</div>`:q.type==="tf"?`<div class="flex gap-3">${["True","False"].map(v=>`<label class="flex-1 p-3 rounded-xl border flex justify-center gap-2"><input type="radio" name="ans_${q.id}" value="${v}" ${saved[q.id]===v?'checked':''} ${isSub?'disabled':''}/>${v}</label>`).join("")}</div>`:q.type==="graph"?renderInteractiveCoordinateGrid(q.id, isSub ? parseGraphPoints(saved[q.id]) : (studentGraphDrafts[q.id] || []), q.graphMode || "line", isSub, isSub && q.graphMode !== "line" ? parseGraphPoints(q.correctAnswer) : null):q.type==="fill"?`<input id="ans_${q.id}" value="${(saved[q.id]||"").replace(/"/g,'&quot;')}" ${isSub?'disabled':''} class="w-full px-4 py-2.5 rounded-xl border text-sm"/>`:`<textarea id="ans_${q.id}" rows="4" ${isSub?'disabled':''} class="w-full px-4 py-3 rounded-xl border text-sm">${saved[q.id]||""}</textarea>`}${sub?.questionFeedback?.[q.id] ? `<div class="mt-3 p-3 rounded-xl bg-amberwarm-50 border border-amberwarm-400/60 text-xs"><span class="font-extrabold text-amberwarm-600 uppercase mr-1">💬 Teacher Feedback on Q${idx+1}:</span><span class="text-ink font-medium">${sub.questionFeedback[q.id]}</span></div>` : ''}</div>`).join("")}</div>
 
           ${(asg.allowProjectLink || reqUp) ? `
             <div class="mt-5 bg-white rounded-3xl p-6 shadow-sm border ${reqUp ? 'border-amberwarm-400' : 'border-white'} space-y-3">
@@ -2349,7 +2411,7 @@
                   `).join("")}
                 </div>
               </div>
-              <div class="rounded-2xl border overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50 border-b text-xs uppercase text-slate-500"><tr><th class="p-3">Student</th><th class="p-3">Subject</th><th class="p-3">Type</th><th class="p-3">Assignment</th><th class="p-3">Status</th><th class="p-3">Score</th><th class="p-3">Alert Reason</th><th class="p-3 text-right">Actions</th></tr></thead><tbody class="divide-y">${allStudents.filter(s=>parentStudentFilter==="All"||s.id===parentStudentFilter).flatMap(stu=>(appState.assignments||[]).filter(a=>isAssignmentVisibleToStudent(a,stu.id) && (gradebookTypeFilter==="ALL" || (a.type||"").toLowerCase()===gradebookTypeFilter.toLowerCase())).sort(compareAssignmentsChronological).map(a=>{const sk=getSubKey(stu.id,a.id), sub=subs[sk], tot=a.questions.reduce((acc,q)=>acc+Number(q.points||0),0), viol=sub?.violations||[]; return `<tr><td class="p-3 font-bold">${stu.name}</td><td class="p-3">${a.subject}</td><td class="p-3"><span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100">${a.type}</span></td><td class="p-3">${a.title}</td><td class="p-3 text-xs">${sub?sub.status:'Not Started'}</td><td class="p-3 font-bold">${!sub ? '—' : (!isGradedAssessment(a) ? `<span class="text-xs font-semibold text-slate-500">✓ Ungraded (${sub.earnedPoints}/${tot})</span>` : `${sub.earnedPoints}/${tot}`)}</td><td class="p-3 text-xs text-red-600">${viol.length?viol.join("; "):''}</td><td class="p-3 text-right space-x-1">${sub?`<button type="button" onclick="reopenAssignmentSubmission('${sk}')" class="px-2 py-1 rounded border text-xs font-bold text-amberwarm-600">↺ Reopen</button><button type="button" onclick="openSubmissionReview('${sk}')" class="px-2.5 py-1 rounded border text-xs font-bold">Review</button>`:''}</td></tr>`;})).join("")}</tbody></table></div>
+              <div class="rounded-2xl border overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50 border-b text-xs uppercase text-slate-500"><tr><th class="p-3">Student</th><th class="p-3">Subject</th><th class="p-3">Type</th><th class="p-3">Assignment</th><th class="p-3">Status</th><th class="p-3">Score</th><th class="p-3">Alert Reason</th><th class="p-3 text-right">Actions</th></tr></thead><tbody class="divide-y">${allStudents.filter(s=>parentStudentFilter==="All"||s.id===parentStudentFilter).flatMap(stu=>(appState.assignments||[]).filter(a=>isAssignmentVisibleToStudent(a,stu.id) && (gradebookTypeFilter==="ALL" || (a.type||"").toLowerCase()===gradebookTypeFilter.toLowerCase())).sort(compareAssignmentsChronological).map(a=>{const sk=getSubKey(stu.id,a.id), sub=subs[sk], tot=a.questions.reduce((acc,q)=>acc+Number(q.points||0),0), viol=sub?.violations||[]; return `<tr><td class="p-3 font-bold">${stu.name}</td><td class="p-3">${a.subject}</td><td class="p-3"><span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100">${a.type}</span></td><td class="p-3">${a.title}</td><td class="p-3 text-xs">${sub?sub.status:'Not Started'}</td><td class="p-3 font-bold">${!sub ? '—' : (isCompletionOnlyAssessment(a) ? `<span class="text-xs font-bold text-sage-700">✓ Complete (${tot}/${tot})</span>` : `${sub.earnedPoints}/${tot}`)}</td><td class="p-3 text-xs text-red-600">${viol.length?viol.join("; "):''}</td><td class="p-3 text-right space-x-1">${sub?`<button type="button" onclick="reopenAssignmentSubmission('${sk}')" class="px-2 py-1 rounded border text-xs font-bold text-amberwarm-600">↺ Reopen</button><button type="button" onclick="openSubmissionReview('${sk}')" class="px-2.5 py-1 rounded border text-xs font-bold">Review</button>`:''}</td></tr>`;})).join("")}</tbody></table></div>
             </div>` : ''}
 
           ${parentTab === "students" ? `
@@ -2408,9 +2470,38 @@
             ${sub.projectLink ? `<div class="mt-2 p-3 rounded-xl bg-sage-50 border border-sage-100 flex justify-between items-center text-xs"><span class="font-bold text-sage-700">🔗 Google Drive Link</span><a href="${sub.projectLink}" target="_blank" class="underline font-bold">Open Link ↗</a></div>` : ''}
             ${sub.violations?.length ? `<div class="mt-3 p-3 rounded-xl bg-red-50 text-xs text-red-700 font-bold">⚠ Focus Alerts: ${sub.violations.join("; ")}</div>` : ''}
           </div>
-          <div class="space-y-4">${asg.questions.map((q, idx) => `<div class="bg-white rounded-3xl p-6"><div class="flex justify-between mb-2"><p class="font-semibold">${idx+1}. ${formatMathOption(q.prompt)}</p><div><input type="number" id="grade_q_${q.id}" value="${sub.questionScores[q.id]??0}" min="0" max="${q.points}" step="0.5" ${isObserverMode?'disabled':''} class="w-16 border rounded px-2 py-1 text-right font-bold"/> / ${q.points}</div></div><div class="p-3 rounded-xl bg-slate-50 text-sm">${q.type==='mcq'&&sub.answers[q.id]!==""?formatMathOption(q.options[Number(sub.answers[q.id])]):(sub.answers[q.id]||'—')}</div></div>`).join("")}</div>
+          <div class="space-y-4">${asg.questions.map((q, idx) => `
+            <div class="bg-white rounded-3xl p-6 space-y-3">
+              <div class="flex justify-between items-start gap-3">
+                <p class="font-semibold"><span class="text-tealhub-600 font-extrabold mr-1">${idx+1}.</span> ${formatMathOption(q.prompt)}</p>
+                <div class="shrink-0 flex items-center gap-1 text-xs font-bold">
+                  <input type="number" id="grade_q_${q.id}" value="${sub.questionScores?.[q.id]??0}" min="0" max="${q.points}" step="0.5" ${isObserverMode?'disabled':''} class="w-16 border rounded-lg px-2 py-1 text-right font-bold"/> / ${q.points} pts
+                </div>
+              </div>
+              <div class="p-3 rounded-xl bg-slate-50 text-sm">
+                <span class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Student Answer:</span>
+                ${q.type==='mcq'&&sub.answers?.[q.id]!==""?formatMathOption(q.options[Number(sub.answers[q.id])]):(sub.answers?.[q.id]||'—')}
+              </div>
+              ${q.type==='graph' ? renderInteractiveCoordinateGrid(`rev_${q.id}`, parseGraphPoints(sub.answers?.[q.id] || ""), q.graphMode || "line", true, q.graphMode !== "line" ? parseGraphPoints(q.correctAnswer) : null) : ''}
+              ${!isObserverMode ? `
+                <div>
+                  <label class="block text-[11px] font-bold text-amberwarm-600 mb-1">💬 Question ${idx+1} Feedback (Visible to Student):</label>
+                  <input type="text" id="grade_q_fb_${q.id}" value="${(sub.questionFeedback?.[q.id]||'').replace(/"/g,'&quot;')}" placeholder="Optional hint or note for this specific question..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-amberwarm-50/30 focus:bg-white outline-none"/>
+                </div>
+              ` : (sub.questionFeedback?.[q.id] ? `<p class="text-xs font-semibold text-amberwarm-600 bg-amberwarm-50 px-3 py-2 rounded-xl">💬 Teacher Note: ${sub.questionFeedback[q.id]}</p>` : '')}
+            </div>
+          `).join("")}</div>
           ${!isObserverMode ? `
-            <div class="mt-6 bg-white rounded-3xl p-6 space-y-3"><textarea id="grade_parent_feedback" rows="3" placeholder="Feedback..." class="w-full px-3 py-2 rounded-xl border text-sm">${sub.parentFeedback||''}</textarea><button type="button" onclick="saveParentGradeReview('${subKey}')" class="px-6 py-2.5 rounded-xl bg-sage-500 text-white font-bold text-sm">Finalize Grade</button></div>
+            <div class="mt-6 bg-white rounded-3xl p-6 space-y-4">
+              <div>
+                <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Overall Assignment Feedback</label>
+                <textarea id="grade_parent_feedback" rows="3" placeholder="Overall comments or encouragement..." class="w-full px-3 py-2 rounded-xl border text-sm">${sub.parentFeedback||''}</textarea>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <button type="button" onclick="saveParentGradeReview('${subKey}', true)" class="px-5 py-2.5 rounded-xl bg-amberwarm-400 hover:bg-amberwarm-500 text-ink font-extrabold text-sm">↺ Save Feedback &amp; Reopen for Revision</button>
+                <button type="button" onclick="saveParentGradeReview('${subKey}', false)" class="px-6 py-2.5 rounded-xl bg-sage-500 hover:bg-sage-600 text-white font-bold text-sm">Finalize Grade ✓</button>
+              </div>
+            </div>
           ` : (sub.parentFeedback ? `<div class="mt-6 bg-white rounded-3xl p-6 text-sm"><strong>Teacher Feedback:</strong> ${sub.parentFeedback}</div>` : '')}
         </div>`;
     }
