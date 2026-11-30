@@ -1554,6 +1554,23 @@
 
       const subjectStats = {};
       stuSubjects.forEach(s => subjectStats[s] = { earned: 0, total: 0, count: 0, practiceDone: 0, todoCount: 0, submittedItems: [], todoItems: [] });
+
+      // Lessons are graded for COMPLETION (10 completion points once read & marked complete)
+      myLessons.forEach(l => {
+        if (!subjectStats[l.subject]) subjectStats[l.subject] = { earned: 0, total: 0, count: 0, practiceDone: 0, todoCount: 0, submittedItems: [], todoItems: [] };
+        const done = isLessonCompletedBy(l, student.id);
+        const lessonPts = 10;
+        if (done) {
+          subjectStats[l.subject].earned += lessonPts;
+          subjectStats[l.subject].total += lessonPts;
+          subjectStats[l.subject].count += 1;
+          subjectStats[l.subject].submittedItems.push({ kind: "lesson", lesson: l, isCompletionOnly: true });
+        } else {
+          subjectStats[l.subject].todoCount += 1;
+          subjectStats[l.subject].todoItems.push({ kind: "lesson", lesson: l, status: "not_started", reopened: false });
+        }
+      });
+
       myAssignments.forEach(a => {
         if (!subjectStats[a.subject]) subjectStats[a.subject] = { earned: 0, total: 0, count: 0, practiceDone: 0, todoCount: 0, submittedItems: [], todoItems: [] };
         const sub = subs[getSubKey(student.id, a.id)];
@@ -1565,10 +1582,10 @@
           subjectStats[a.subject].earned += itemEarned;
           subjectStats[a.subject].total += itemTotal;
           subjectStats[a.subject].count += 1;
-          subjectStats[a.subject].submittedItems.push({ asg: a, sub, isCompletionOnly: isCompOnly });
+          subjectStats[a.subject].submittedItems.push({ kind: "assignment", asg: a, sub, isCompletionOnly: isCompOnly });
         } else {
           subjectStats[a.subject].todoCount += 1;
-          subjectStats[a.subject].todoItems.push({ asg: a, status: sub?.status || "not_started", reopened: Boolean(sub?.reopenedForRedo) });
+          subjectStats[a.subject].todoItems.push({ kind: "assignment", asg: a, status: sub?.status || "not_started", reopened: Boolean(sub?.reopenedForRedo) });
         }
       });
 
@@ -1631,7 +1648,23 @@
                     <div class="mt-3 space-y-2">
                       <p class="text-[11px] font-extrabold uppercase text-sage-700">✓ Submitted &amp; Graded (${st.submittedItems.length})</p>
                       ${st.submittedItems.length === 0 ? `<p class="text-xs text-slate-400 italic">No graded work yet.</p>` : ''}
-                      ${st.submittedItems.map(({ asg, sub, isCompletionOnly }) => {
+                      ${st.submittedItems.map((entry) => {
+                        if (entry.kind === "lesson") {
+                          const l = entry.lesson;
+                          return `
+                            <div class="p-2.5 rounded-xl bg-tealhub-500/5 border border-tealhub-500/20 text-xs space-y-1">
+                              <div class="flex justify-between items-center gap-2">
+                                <span class="font-bold text-ink truncate">📖 ${l.title}</span>
+                                <span class="font-extrabold text-tealhub-600 shrink-0">✓ Read &amp; Complete (100%)</span>
+                              </div>
+                              <div class="flex items-center justify-between">
+                                <span class="text-[11px] text-slate-500">Lesson Completion Credit</span>
+                                ${!isParentView ? `<button type="button" onclick="openLesson('${l.id}')" class="text-[11px] font-bold text-tealhub-600 underline">Review Lesson →</button>` : `<span class="text-[11px] text-slate-400">${l.date || ''}</span>`}
+                              </div>
+                            </div>
+                          `;
+                        }
+                        const { asg, sub, isCompletionOnly } = entry;
                         const dispEarned = isCompletionOnly ? sub.totalPoints : sub.earnedPoints;
                         const itemPct = sub.totalPoints > 0 ? Math.round((dispEarned / sub.totalPoints) * 100) : 100;
                         const sk = getSubKey(student.id, asg.id);
@@ -1654,16 +1687,30 @@
                     </div>
 
                     <div class="mt-4 space-y-1.5">
-                      <p class="text-[11px] font-extrabold uppercase text-terracotta-500">⏳ Needs to be Submitted (${st.todoItems.length})</p>
-                      ${st.todoItems.length === 0 ? `<p class="text-xs text-emerald-700 font-semibold">All assigned work turned in! 🎉</p>` : ''}
-                      ${st.todoItems.slice(0, 4).map(({ asg, status }) => `
-                        <div class="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-b-0">
-                          <span class="text-slate-700 truncate pr-2">${asg.title} <span class="text-[11px] text-slate-400">(Due ${asg.dueDate || 'N/A'})</span></span>
-                          ${!isParentView
-                            ? `<button type="button" onclick="openAssignment('${asg.id}')" class="text-[11px] font-bold text-terracotta-500 hover:underline shrink-0">${status === 'in_progress' ? 'Resume' : 'Start →'}</button>`
-                            : `<span class="text-[11px] text-slate-400 shrink-0">${status === 'in_progress' ? 'In Progress' : 'To-Do'}</span>`}
-                        </div>
-                      `).join("")}
+                      <p class="text-[11px] font-extrabold uppercase text-terracotta-500">⏳ Needs to be Completed (${st.todoItems.length})</p>
+                      ${st.todoItems.length === 0 ? `<p class="text-xs text-emerald-700 font-semibold">All assigned lessons &amp; work completed! 🎉</p>` : ''}
+                      ${st.todoItems.slice(0, 4).map((entry) => {
+                        if (entry.kind === "lesson") {
+                          const l = entry.lesson;
+                          return `
+                            <div class="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-b-0">
+                              <span class="text-slate-700 truncate pr-2">📖 ${l.title} <span class="text-[11px] text-slate-400">(${l.date || 'N/A'})</span></span>
+                              ${!isParentView
+                                ? `<button type="button" onclick="openLesson('${l.id}')" class="text-[11px] font-bold text-tealhub-600 hover:underline shrink-0">Read →</button>`
+                                : `<span class="text-[11px] text-slate-400 shrink-0">Unread</span>`}
+                            </div>
+                          `;
+                        }
+                        const { asg, status } = entry;
+                        return `
+                          <div class="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-b-0">
+                            <span class="text-slate-700 truncate pr-2">${asg.title} <span class="text-[11px] text-slate-400">(Due ${asg.dueDate || 'N/A'})</span></span>
+                            ${!isParentView
+                              ? `<button type="button" onclick="openAssignment('${asg.id}')" class="text-[11px] font-bold text-terracotta-500 hover:underline shrink-0">${status === 'in_progress' ? 'Resume' : 'Start →'}</button>`
+                              : `<span class="text-[11px] text-slate-400 shrink-0">${status === 'in_progress' ? 'In Progress' : 'To-Do'}</span>`}
+                          </div>
+                        `;
+                      }).join("")}
                       ${st.todoItems.length > 4 ? `<p class="text-[11px] text-slate-400 italic">+ ${st.todoItems.length - 4} more upcoming items...</p>` : ''}
                     </div>
                   </div>
@@ -1716,6 +1763,40 @@
       `;
     }
 
+    
+    function getTodaysDailyChecklist(student, metrics) {
+      const todayISO = getLocalTodayISO();
+      const todayLessons = metrics.myLessons
+        .filter(l => normalizeISODate(l.date) === todayISO)
+        .map(l => ({
+          kind: "lesson",
+          id: l.id,
+          subject: l.subject,
+          typeLabel: "Lesson (Completion)",
+          title: l.title,
+          done: isLessonCompletedBy(l, student.id),
+          locked: false,
+          date: l.date
+        }));
+      const todayAssignments = metrics.myAssignments
+        .filter(a => normalizeISODate(a.dueDate) === todayISO)
+        .sort(compareAssignmentsChronological)
+        .map(a => {
+          const st = (appState.submissions || {})[getSubKey(student.id, a.id)]?.status;
+          return {
+            kind: "assignment",
+            id: a.id,
+            subject: a.subject,
+            typeLabel: isDailyReviewItem(a) ? "Daily Check-In (Completion)" : `${a.type} (Accuracy)`,
+            title: a.title,
+            done: ["graded", "needs_review"].includes(st),
+            locked: isAssignmentDateLocked(a, student.id),
+            date: a.dueDate
+          };
+        });
+      return [...todayLessons, ...todayAssignments];
+    }
+
     function renderTabHome(student, metrics) {
       const themes = [{ bg: "bg-terracotta-500", bar: "bg-amberwarm-400", icon: "🧮" }, { bg: "bg-tealhub-500", bar: "bg-tealhub-500", icon: "🧪" }, { bg: "bg-sage-500", bar: "bg-sage-500", icon: "📖" }];
       const activeSubjects = Array.from(new Set(getStudentSubjects(student)));
@@ -1738,7 +1819,47 @@
         ${anns.length ? `<div class="mb-5 bg-white/90 rounded-2xl px-5 py-3.5 border border-white shadow-sm flex justify-between text-xs sm:text-sm"><div><span class="px-2 py-0.5 rounded bg-amberwarm-100 text-amberwarm-600 font-extrabold mr-2">📣 NOTE</span><strong>${anns[0].title}:</strong> ${anns[0].body}</div><span class="text-slate-400">${anns[0].date}</span></div>` : ''}
         <div class="grid lg:grid-cols-12 gap-6 items-start">
           <div class="lg:col-span-8 space-y-5">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
+            ${(() => {
+              const todayItems = getTodaysDailyChecklist(student, metrics);
+              const todayDone = todayItems.filter(x => x.done).length;
+              const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+              return `
+                <div class="bg-white rounded-3xl overflow-hidden shadow-sm border-2 border-tealhub-500/30">
+                  <div class="bg-tealhub-500 px-5 py-3.5 text-white flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5">
+                      <span class="text-xl">📋</span>
+                      <div>
+                        <h2 class="font-display font-extrabold text-base sm:text-lg leading-tight">Today’s Checklist — ${todayLabel}</h2>
+                        <p class="text-[11px] text-white/85">Everything scheduled for today across all subjects</p>
+                      </div>
+                    </div>
+                    <span class="text-xs font-extrabold px-3 py-1 rounded-full bg-white text-tealhub-600">${todayDone} / ${todayItems.length} Done</span>
+                  </div>
+                  <div class="p-4 space-y-2">
+                    ${todayItems.length === 0 ? `<p class="text-xs text-slate-500 italic py-2 text-center">No lessons or assignments due today — check your weekly roadmap below!</p>` : ''}
+                    ${todayItems.map(item => `
+                      <div class="p-3 rounded-2xl border ${item.done ? 'bg-sage-50/70 border-sage-100' : 'bg-slate-50 border-slate-200/70'} flex items-center justify-between gap-3">
+                        <label class="flex items-start gap-2.5 text-xs sm:text-sm cursor-pointer min-w-0">
+                          <input type="checkbox" ${item.done ? 'checked' : ''} ${item.locked ? 'disabled' : ''}
+                            onchange="${item.kind === 'lesson' ? `quickToggleLessonFromChecklist('${item.id}')` : `openAssignment('${item.id}')`}"
+                            class="mt-0.5 w-4 h-4 accent-sage-500 shrink-0" />
+                          <div class="min-w-0">
+                            <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded ${item.kind === 'lesson' ? 'bg-tealhub-500/15 text-tealhub-600' : 'bg-white border text-slate-600'} mr-1.5">${item.subject} • ${item.typeLabel}</span>
+                            <p class="font-bold text-ink truncate mt-1 ${item.done ? 'line-through text-slate-400' : ''}">${item.title}</p>
+                          </div>
+                        </label>
+                        <button type="button" onclick="${item.kind === 'lesson' ? `openLesson('${item.id}')` : `openAssignment('${item.id}')`}"
+                          class="px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 ${item.done ? 'bg-emerald-100 text-emerald-800' : 'bg-sage-500 text-white'}">
+                          ${item.done ? '✓ Done' : (item.kind === 'lesson' ? 'Read →' : 'Start →')}
+                        </button>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+              `;
+            })()}
+
+            <div class="flex flex-wrap items-baseline justify-between gap-2 pt-1">
               <h2 class="font-display font-extrabold text-xl sm:text-2xl text-ink">My Week — Course Checklist</h2>
               <span class="text-xs font-semibold text-slate-600">All your enrolled subjects &amp; daily check-ins for the week</span>
             </div>
@@ -2177,6 +2298,57 @@
           </div>
 
           ${parentTab === "overview" ? `
+            ${(() => {
+              const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+              return `
+                <div class="mb-6 bg-slate-50 p-5 rounded-3xl border border-slate-200/80 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span class="text-[11px] font-extrabold uppercase tracking-wider text-tealhub-600">Daily Progress Tracker</span>
+                      <h3 class="text-lg font-display font-extrabold text-ink">📋 Today’s Student Checklist — ${todayLabel}</h3>
+                    </div>
+                  </div>
+                  <div class="grid md:grid-cols-${Math.min(2, Math.max(1, realStudents.length))} gap-4">
+                    ${realStudents.map(stu => {
+                      const m = computeStudentMetrics(stu);
+                      const items = getTodaysDailyChecklist(stu, m);
+                      const doneCount = items.filter(x => x.done).length;
+                      return `
+                        <div class="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3">
+                          <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div>
+                              <h4 class="font-display font-extrabold text-base text-ink">${stu.name} <span class="text-xs font-normal text-slate-500">(${stu.gradeLevel})</span></h4>
+                            </div>
+                            <span class="text-xs font-extrabold px-2.5 py-1 rounded-full ${items.length > 0 && doneCount === items.length ? 'bg-emerald-100 text-emerald-800' : 'bg-tealhub-500/10 text-tealhub-600'}">${doneCount} / ${items.length} Completed</span>
+                          </div>
+                          <div class="space-y-2">
+                            ${items.length === 0 ? `<p class="text-xs text-slate-400 italic py-2">No lessons or assignments scheduled for today.</p>` : ''}
+                            ${items.map(it => {
+                              const sk = it.kind === "assignment" ? getSubKey(stu.id, it.id) : null;
+                              const subObj = sk ? subs[sk] : null;
+                              return `
+                                <div class="flex items-center justify-between gap-2 text-xs py-1.5 px-2.5 rounded-xl ${it.done ? 'bg-sage-50/70' : 'bg-slate-50'}">
+                                  <div class="min-w-0 flex items-center gap-2">
+                                    <span class="font-extrabold ${it.done ? 'text-emerald-600' : 'text-slate-400'}">${it.done ? '✓' : '○'}</span>
+                                    <div class="min-w-0">
+                                      <p class="font-bold truncate ${it.done ? 'line-through text-slate-400' : 'text-ink'}">${it.title}</p>
+                                      <span class="text-[10px] text-slate-500">${it.subject} • ${it.typeLabel}</span>
+                                    </div>
+                                  </div>
+                                  ${it.kind === "assignment" && subObj
+                                    ? `<button type="button" onclick="openSubmissionReview('${sk}')" class="text-[11px] font-bold text-tealhub-600 underline shrink-0">Review →</button>`
+                                    : `<span class="text-[11px] font-bold shrink-0 ${it.done ? 'text-emerald-700' : 'text-amberwarm-600'}">${it.done ? 'Done' : 'Pending'}</span>`}
+                                </div>
+                              `;
+                            }).join("")}
+                          </div>
+                        </div>
+                      `;
+                    }).join("")}
+                  </div>
+                </div>
+              `;
+            })()}
             ${pendingKeys.length ? `<div class="mb-6 p-5 rounded-2xl bg-amberwarm-50 border border-amberwarm-100"><h3 class="font-bold text-amberwarm-600 text-xs uppercase mb-3">Awaiting Grading</h3><div class="space-y-2">${pendingKeys.map(k => { const sub = subs[k], asg = appState.assignments.find(a => a.id === sub.assignmentId), stu = getStudentById(sub.studentId); return asg ? `<div class="bg-white p-3.5 rounded-xl flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${stu?.name} • ${asg.subject}</span><p class="font-bold text-sm">${asg.title}</p></div><button type="button" onclick="openSubmissionReview('${k}')" class="px-4 py-2 rounded-xl bg-terracotta-500 text-white text-xs font-bold">Review →</button></div>` : ''; }).join("")}</div></div>` : ''}
             <form onsubmit="addAnnouncement(event)" class="bg-slate-50 p-5 rounded-2xl border mb-6 grid sm:grid-cols-4 gap-3"><input id="ann_title" required placeholder="Announcement Headline" class="px-3 py-2 rounded-xl border text-xs bg-white"/><input id="ann_body" required placeholder="Message..." class="sm:col-span-2 px-3 py-2 rounded-xl border text-xs bg-white"/><button type="submit" class="px-4 py-2 rounded-xl bg-terracotta-500 text-white text-xs font-bold">Post Note</button></form>
             <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">${allSubjects.map(s => `<div onclick="selectParentSubjectTab('${s}'); parentTab='subjects-hub'; render();" class="p-5 rounded-2xl border bg-slate-50 hover:bg-white cursor-pointer"><span class="text-xs font-bold text-tealhub-600">Course</span><h4 class="font-display font-extrabold text-ink mt-1">${s}</h4><p class="text-xs text-slate-500 mt-1">${(appState.lessons||[]).filter(l=>l.subject===s).length} Lessons • ${(appState.assignments||[]).filter(a=>a.subject===s).length} Assignments</p></div>`).join("")}</div>
