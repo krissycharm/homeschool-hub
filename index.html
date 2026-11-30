@@ -1410,7 +1410,7 @@
 
       const lesGroups = {};
       (appState.lessons || []).forEach(l => {
-        const k = `${l.subject}||${l.date}||${(l.title||"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,24)}`;
+        const k = `${l.subject}||${normalizeISODate(l.date)}`;
         if (!lesGroups[k]) lesGroups[k] = [];
         lesGroups[k].push(l);
       });
@@ -1430,9 +1430,10 @@
       const subs = appState.submissions || {};
       const asgGroups = {};
       (appState.assignments || []).forEach(a => {
-        const low = (a.title || "").toLowerCase().replace(/\(\d+\s*questions?\)/g, "");
-        const isCheckin = low.includes("check-in") || low.includes("review check");
-        const k = isCheckin ? `${a.subject}||${a.dueDate}||CHECKIN` : `${a.subject}||${a.dueDate}||${low.replace(/[^a-z0-9]/g,"")}`;
+        const low = (a.title || "").toLowerCase().replace(/\(\d+\s*questions?\)/g, "").replace(/week\s*\d+\s*:?/g, "").replace(/\(pp\..*?\)/g, "");
+        const isCheckin = isDailyReviewItem(a);
+        const typeKey = (a.type || "").toLowerCase();
+        const k = isCheckin ? `${normalizeISODate(a.dueDate)}||CHECKIN` : `${a.subject}||${normalizeISODate(a.dueDate)}||${typeKey}`;
         if (!asgGroups[k]) asgGroups[k] = [];
         asgGroups[k].push(a);
       });
