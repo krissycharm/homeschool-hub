@@ -195,14 +195,30 @@
       science: { idx: 0, score: 0, streak: 0, answered: false, msg: "" }
     };
 
+    function normalizeISODate(raw) {
+      if (!raw) return "9999-12-31";
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+      const slashMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (slashMatch) {
+        return `${slashMatch[3]}-${slashMatch[1].padStart(2, '0')}-${slashMatch[2].padStart(2, '0')}`;
+      }
+      const dashShort = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (dashShort) {
+        return `${dashShort[1]}-${dashShort[2].padStart(2, '0')}-${dashShort[3].padStart(2, '0')}`;
+      }
+      return s;
+    }
+
     function getLocalTodayISO() {
       const d = new Date();
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     function isScheduledForFuture(dateStr) {
-      if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
-      return dateStr > getLocalTodayISO();
+      const iso = normalizeISODate(dateStr);
+      if (!iso || iso === "9999-12-31" || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+      return iso > getLocalTodayISO();
     }
 
     function showSavedToast(msg) {
@@ -479,7 +495,7 @@
       return 6;
     }
     function compareAssignmentsChronological(a, b) {
-      const dA = a.dueDate || "9999-12-31", dB = b.dueDate || "9999-12-31";
+      const dA = normalizeISODate(a.dueDate), dB = normalizeISODate(b.dueDate);
       if (dA !== dB) return dA.localeCompare(dB);
       const oA = getAssignmentSubOrder(a), oB = getAssignmentSubOrder(b);
       if (oA !== oB) return oA - oB;
@@ -487,8 +503,8 @@
     }
     function getChronologicalTimelineForSubject(subject, lessonsList, assignmentsList) {
       const combined = [
-        ...lessonsList.filter(l => l.subject === subject).map(l => ({ kind: "lesson", sortDate: l.date || "9999-12-31", subOrd: 0, data: l })),
-        ...assignmentsList.filter(a => a.subject === subject).map(a => ({ kind: "assignment", sortDate: a.dueDate || "9999-12-31", subOrd: getAssignmentSubOrder(a), data: a }))
+        ...lessonsList.filter(l => l.subject === subject).map(l => ({ kind: "lesson", sortDate: normalizeISODate(l.date), subOrd: 0, data: l })),
+        ...assignmentsList.filter(a => a.subject === subject).map(a => ({ kind: "assignment", sortDate: normalizeISODate(a.dueDate), subOrd: getAssignmentSubOrder(a), data: a }))
       ];
       return combined.sort((a, b) => a.sortDate.localeCompare(b.sortDate) || (a.subOrd - b.subOrd) || (a.data.title || "").localeCompare(b.data.title || ""));
     }
@@ -1401,7 +1417,7 @@
             const normTitle = (title || "").toLowerCase().replace(/[^a-z0-9]/g, "");
             const idx = appState.lessons.findIndex(l => (itemId && l.id === itemId) || (l.subject === subj && l.date === (dateOrDay || "")) || (l.subject === subj && (l.title || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normTitle));
             const prev = idx !== -1 ? appState.lessons[idx] : null;
-            const obj = { id: prev ? prev.id : (itemId || ("les_" + Date.now() + "_" + i)), studentId: prev ? (assignedRaw ? targetStu : prev.studentId) : targetStu, subject: subj, title: title || "Lesson", date: dateOrDay || "", content: (content || "").replace(/\\n/g, "\n"), youtubeUrl: prev?.youtubeUrl || "", resourceLink: prev?.resourceLink || "", imageUrl: prev?.imageUrl || "", checkQuestion: { enabled: hasCheck, prompt: hasCheck ? ptsRaw : "", options: [0,1,2,3].map(k => opts[k] || ""), correctIndex: Number(corrRaw) || 0 }, completedBy: prev?.completedBy || {}, checkPassedBy: prev?.checkPassedBy || {} };
+            const obj = { id: prev ? prev.id : (itemId || ("les_" + Date.now() + "_" + i)), studentId: prev ? (assignedRaw ? targetStu : prev.studentId) : targetStu, subject: subj, title: title || "Lesson", date: dateOrDay ? normalizeISODate(dateOrDay) : "", content: (content || "").replace(/\\n/g, "\n"), youtubeUrl: prev?.youtubeUrl || "", resourceLink: prev?.resourceLink || "", imageUrl: prev?.imageUrl || "", checkQuestion: { enabled: hasCheck, prompt: hasCheck ? ptsRaw : "", options: [0,1,2,3].map(k => opts[k] || ""), correctIndex: Number(corrRaw) || 0 }, completedBy: prev?.completedBy || {}, checkPassedBy: prev?.checkPassedBy || {} };
             if (idx !== -1) appState.lessons[idx] = obj; else appState.lessons.push(obj);
             lCount++;
           } else if (rec === "assignment") {
@@ -1414,7 +1430,7 @@
             if (!asgMap[key]) {
               const normTitle = (title || "").toLowerCase().replace(/[^a-z0-9]/g, "");
               const prev = appState.assignments.find(a => (itemId && a.id === itemId) || (a.subject === subj && a.dueDate === (dateOrDay || "") && (a.title || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normTitle));
-              asgMap[key] = { id: prev ? prev.id : (itemId || ("asg_" + Date.now() + "_" + i)), studentId: prev ? (assignedRaw ? targetStu : prev.studentId) : targetStu, subject: subj, title: title || "Assignment", type: timeOrType || "Homework", dueDate: dateOrDay || "", linkedLessonId: prev?.linkedLessonId || "", strictMode: strictFlag, allowProjectLink: true, requireWorkUpload: reqUploadFlag || Boolean(prev?.requireWorkUpload), lockUntilDate: dateLockFlag || Boolean(prev?.lockUntilDate), questions: [] };
+              asgMap[key] = { id: prev ? prev.id : (itemId || ("asg_" + Date.now() + "_" + i)), studentId: prev ? (assignedRaw ? targetStu : prev.studentId) : targetStu, subject: subj, title: title || "Assignment", type: timeOrType || "Homework", dueDate: dateOrDay ? normalizeISODate(dateOrDay) : "", linkedLessonId: prev?.linkedLessonId || "", strictMode: strictFlag, allowProjectLink: true, requireWorkUpload: reqUploadFlag || Boolean(prev?.requireWorkUpload), lockUntilDate: dateLockFlag || Boolean(prev?.lockUntilDate), questions: [] };
             } else {
               if (strictFlag) asgMap[key].strictMode = true;
               if (reqUploadFlag) asgMap[key].requireWorkUpload = true;
@@ -1475,7 +1491,7 @@
 
     function computeStudentMetrics(student) {
       const stuSubjects = getStudentSubjects(student);
-      const myLessons = (appState.lessons || []).filter(l => isLessonVisibleToStudent(l, student.id)).sort((a,b) => (a.date||"9999-12-31").localeCompare(b.date||"9999-12-31"));
+      const myLessons = (appState.lessons || []).filter(l => isLessonVisibleToStudent(l, student.id)).sort((a,b) => normalizeISODate(a.date).localeCompare(normalizeISODate(b.date)));
       const myAssignments = (appState.assignments || []).filter(a => isAssignmentVisibleToStudent(a, student.id)).sort(compareAssignmentsChronological);
       const subs = appState.submissions || {};
       const completedLessons = myLessons.filter(l => isLessonCompletedBy(l, student.id));
