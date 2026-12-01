@@ -1573,7 +1573,11 @@
             }
             if (content) {
               const qt = (qTypeRaw || "mcq").toLowerCase();
-              asgMap[key].questions.push({ id: "q_" + Date.now() + "_" + i, type: qt, graphMode: qt === "graph" ? (optsRaw || "line").trim().toLowerCase() : undefined, prompt: content, points: ptsNum, options: qt === "mcq" && optsRaw ? optsRaw.split("|").map(s => s.trim()) : [], correctAnswer: corrRaw || "" });
+              const normPrev = appState.assignments.find(a => a.id === asgMap[key].id);
+              const qIdx = asgMap[key].questions.length;
+              const matchedPrevQ = normPrev?.questions?.find(pq => (pq.prompt || "").trim() === content.trim()) || normPrev?.questions?.[qIdx];
+              const preservedQId = matchedPrevQ?.id || ("q_" + Date.now() + "_" + i);
+              asgMap[key].questions.push({ id: preservedQId, type: qt, graphMode: qt === "graph" ? (optsRaw || "line").trim().toLowerCase() : undefined, prompt: content, points: ptsNum, options: qt === "mcq" && optsRaw ? optsRaw.split("|").map(s => s.trim()) : [], correctAnswer: corrRaw || "" });
             }
           }
         }
@@ -2278,7 +2282,16 @@
 
     function renderStudentAssignmentDetail(id) {
       const asg = (appState.assignments || []).find(a => a.id === id); if (!asg) return "";
-      const sub = (appState.submissions || {})[getSubKey(authenticatedStudentId, id)], isSub = sub && ["graded", "needs_review"].includes(sub.status), saved = sub?.answers || {}, reqUp = isWorkUploadRequired(asg);
+      const sub = (appState.submissions || {})[getSubKey(authenticatedStudentId, id)], isSub = sub && ["graded", "needs_review"].includes(sub.status), reqUp = isWorkUploadRequired(asg);
+      const saved = (() => {
+        const rawAns = sub?.answers || {};
+        const hasDirectMatch = asg.questions.some(q => rawAns[q.id] !== undefined && rawAns[q.id] !== "");
+        if (hasDirectMatch || !Object.keys(rawAns).length) return rawAns;
+        const vals = Object.values(rawAns);
+        const mapped = { ...rawAns };
+        asg.questions.forEach((q, i) => { if (vals[i] !== undefined) mapped[q.id] = vals[i]; });
+        return mapped;
+      })();
       if (asg.strictMode && !isSub && !strictSession.unlockedStarted) {
         return `<div class="max-w-lg mx-auto bg-white rounded-3xl p-8 border-2 border-slate-900 text-center my-8"><div class="text-3xl mb-3">🔒</div><h2 class="text-2xl font-display font-extrabold">${asg.title}</h2><p class="text-sm text-slate-600 my-4">Requires Full-Screen Focus Mode. Tab switches will pause the test (file uploads are permitted).</p><div class="flex gap-3"><button type="button" onclick="closeStudentDetailView()" class="flex-1 py-3 rounded-xl border font-bold text-sm">Cancel</button><button type="button" onclick="startStrictFullScreen('${asg.id}')" class="flex-1 py-3 rounded-xl bg-ink text-white font-bold text-sm">Begin Test</button></div></div>`;
       }
@@ -2843,6 +2856,15 @@
     function renderParentSubmissionGrader(subKey) {
       const sub = (appState.submissions || {})[subKey]; if (!sub) return "";
       const asg = appState.assignments.find(a => a.id === sub.assignmentId), stu = getStudentById(sub.studentId); if (!asg) return "";
+      const resolvedAnswers = (() => {
+        const rawAns = sub.answers || {};
+        const hasDirectMatch = asg.questions.some(q => rawAns[q.id] !== undefined && rawAns[q.id] !== "");
+        if (hasDirectMatch || !Object.keys(rawAns).length) return rawAns;
+        const vals = Object.values(rawAns);
+        const mapped = { ...rawAns };
+        asg.questions.forEach((q, i) => { if (vals[i] !== undefined) mapped[q.id] = vals[i]; });
+        return mapped;
+      })();
       return `
         <div class="max-w-3xl mx-auto">
           <div class="flex justify-between mb-4">
@@ -2866,9 +2888,9 @@
               </div>
               <div class="p-3 rounded-xl bg-slate-50 text-sm">
                 <span class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Student Answer:</span>
-                ${q.type==='mcq'&&sub.answers?.[q.id]!==""?formatMathOption(q.options[Number(sub.answers[q.id])]):(sub.answers?.[q.id]||'—')}
+                ${q.type==='mcq'&&resolvedAnswers?.[q.id]!==""?formatMathOption(q.options[Number(sub.answers[q.id])]):(resolvedAnswers?.[q.id]||'—')}
               </div>
-              ${q.type==='graph' ? renderInteractiveCoordinateGrid(`rev_${q.id}`, parseGraphPoints(sub.answers?.[q.id] || ""), q.graphMode || "line", true, q.graphMode !== "line" ? parseGraphPoints(q.correctAnswer) : null) : ''}
+              ${q.type==='graph' ? renderInteractiveCoordinateGrid(`rev_${q.id}`, parseGraphPoints(resolvedAnswers?.[q.id] || ""), q.graphMode || "line", true, q.graphMode !== "line" ? parseGraphPoints(q.correctAnswer) : null) : ''}
               ${!isObserverMode ? `
                 <div class="space-y-2.5 pt-1">
                   <div class="p-3 rounded-2xl bg-red-50/40 border border-red-200/70 space-y-1.5">
