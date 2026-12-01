@@ -160,7 +160,7 @@
         { id: "res_4", title: "Google Docs — Essay & Notes", category: "Google Workspace", url: "https://docs.google.com/", notes: "Create and share written reports." },
         { id: "res_5", title: "Desmos Graphing Calculator", category: "Study Tools", url: "https://www.desmos.com/calculator", notes: "Use for graphing during homework (not permitted during Strict Tests)." }
       ],
-      lessons: [], assignments: [], submissions: {}, readingLogs: [], activityLogs: [], portfolioShowcase: []
+      lessons: [], assignments: [], submissions: {}, readingLogs: [], activityLogs: [], portfolioShowcase: [], rewardBank: {}
     };
 
     let appState = loadLocalState();
@@ -337,7 +337,7 @@
             schedule: remoteData.schedule || [], resources: remoteData.resources || [],
             lessons: remoteData.lessons || [], assignments: remoteData.assignments || [],
             submissions: mergedSubmissions, readingLogs: remoteData.readingLogs || [],
-            activityLogs: remoteData.activityLogs || [], portfolioShowcase: remoteData.portfolioShowcase || []
+            activityLogs: remoteData.activityLogs || [], portfolioShowcase: remoteData.portfolioShowcase || [], rewardBank: remoteData.rewardBank || {}
           };
           if (currentGoogleUser) resolveUserAccess(currentGoogleUser);
           try { localStorage.setItem("sunshine_homeschool_state_v5", JSON.stringify(appState)); } catch (e) {}
@@ -414,7 +414,7 @@
           return {
             ...structuredClone(DEFAULT_STATE), ...parsed,
             settings: { ...DEFAULT_STATE.settings, ...(parsed.settings || {}), students: normalizeStudents(parsed.settings?.students), parentObservers: parsed.settings?.parentObservers || [], subjectDetails: { ...DEFAULT_STATE.settings.subjectDetails, ...(parsed.settings?.subjectDetails || {}) } },
-            submissions: parsed.submissions || {}, lessons: parsed.lessons || [], assignments: parsed.assignments || [], schedule: parsed.schedule || [], resources: parsed.resources || [], readingLogs: parsed.readingLogs || [], activityLogs: parsed.activityLogs || [], portfolioShowcase: parsed.portfolioShowcase || []
+            submissions: parsed.submissions || {}, lessons: parsed.lessons || [], assignments: parsed.assignments || [], schedule: parsed.schedule || [], resources: parsed.resources || [], readingLogs: parsed.readingLogs || [], activityLogs: parsed.activityLogs || [], portfolioShowcase: parsed.portfolioShowcase || [], rewardBank: parsed.rewardBank || {}
           };
         }
       } catch (e) {}
@@ -431,6 +431,7 @@
       if (!appState.assignments) appState.assignments = [];
       if (!appState.schedule) appState.schedule = [];
       if (!appState.resources) appState.resources = [];
+      if (!appState.rewardBank) appState.rewardBank = {};
       if (!appState.settings.announcements) appState.settings.announcements = [];
       if (!appState.settings.subjectDetails) appState.settings.subjectDetails = {};
       if (!appState.settings.parentObservers) appState.settings.parentObservers = [];
@@ -923,41 +924,197 @@
     // =========================================================================
     // STUDENT EDUCATIONAL GAMES ARCADE (MATH, VOCAB/ELA & SCIENCE)
     // =========================================================================
+    const getDailyGameLimit() = 15;
+    function getDailyGameLimit() { return Math.max(1, Number(appState?.settings?.dailyGameLimit) || getDailyGameLimit()); } // Max questions per day across Learning Games
+
+    const REWARD_CATALOG = [
+      { id: "rew_ec5", cost: 100, title: "+5 Points Extra Credit", desc: "Redeem 100 pts for +5 bonus extra credit points on an assignment of your choice.", icon: "⭐" },
+      { id: "rew_ec10", cost: 200, title: "+10 Points Extra Credit", desc: "Redeem 200 pts for +10 bonus extra credit points on a homework or quiz.", icon: "🌟" },
+      { id: "rew_hw_pass", cost: 500, title: "1 Homework Pass (Skip 1 Daily HW)", desc: "Redeem 500 pts to excuse one regular daily homework assignment.", icon: "🎟️" },
+      { id: "rew_read_off", cost: 1000, title: "1 Night Free of Reading Log", desc: "Redeem 1,000 pts for one excused night off from your daily reading log!", icon: "🌙" }
+    ];
+
+    const GAME_MATH_DECK = [
+      { prompt: "Solve for $x$: $3x - 7 = 14$", choices: ["x = 7", "x = 21", "x = 3", "x = 9"], ans: 0 },
+      { prompt: "What is the slope $m$ of the line $y = -4x + 9$?", choices: ["-4", "9", "4", "-9"], ans: 0 },
+      { prompt: "Which point lies on the line $y = 2x + 1$?", choices: ["(3, 7)", "(2, 6)", "(1, 4)", "(0, 2)"], ans: 0 },
+      { prompt: "Simplify: $2^3 \\times 2^4$", choices: ["$2^7$", "$2^{12}$", "$4^7$", "$4^{12}$"], ans: 0 },
+      { prompt: "What is the y-intercept of the equation $y = \\frac{1}{2}x - 5$?", choices: ["(0, -5)", "(-5, 0)", "(0, 1/2)", "(5, 0)"], ans: 0 },
+      { prompt: "Solve for $n$: $\\frac{n}{4} + 3 = 8$", choices: ["n = 20", "n = 5", "n = 44", "n = 1.25"], ans: 0 },
+      { prompt: "Which relation is NOT a function?", choices: ["{(2, 5), (2, 8), (4, 1)}", "{(1, 3), (2, 3), (3, 3)}", "{(0, 1), (1, 2), (2, 4)}", "{(-1, 5), (0, 5), (1, 6)}"], ans: 0 },
+      { prompt: "Evaluate $5^0 + 3^2$:", choices: ["10", "9", "14", "6"], ans: 0 },
+      { prompt: "A line passes through $(0, 2)$ and $(3, 8)$. What is its slope?", choices: ["2", "3", "6", "1/2"], ans: 0 },
+      { prompt: "Solve: $-2(x + 4) = 10$", choices: ["x = -9", "x = -1", "x = 1", "x = 9"], ans: 0 },
+      { prompt: "Which equation represents a nonlinear function?", choices: ["$y = x^2 + 3$", "$y = 3x - 2$", "$y = -x + 7$", "$y = 5$"], ans: 0 },
+      { prompt: "What is the value of $\\sqrt{144} - \\sqrt{25}$?", choices: ["7", "17", "119", "12"], ans: 0 },
+      { prompt: "If $f(x) = 4x - 3$, what is $f(5)$?", choices: ["17", "23", "12", "20"], ans: 0 },
+      { prompt: "Simplify: $(x^5)^2$", choices: ["$x^{10}$", "$x^7$", "$x^3$", "$2x^5$"], ans: 0 },
+      { prompt: "What quadrant contains the point $(-4, -6)$?", choices: ["Quadrant III", "Quadrant I", "Quadrant II", "Quadrant IV"], ans: 0 },
+      { prompt: "Solve: $5x + 2 = 3x + 14$", choices: ["x = 6", "x = 8", "x = 2", "x = 16"], ans: 0 }
+    ];
+
     const GAME_VOCAB_DECK = [
       { prompt: "What literary device occurs when the audience knows a secret that the characters on stage do not?", choices: ["Dramatic Irony", "Simile", "Alliteration", "Onomatopoeia"], ans: 0 },
-      { prompt: "In ancient India, what term describes the duty or moral path each person must follow?", choices: ["Karma", "Dharma", "Nirvana", "Caste"], ans: 1 },
-      { prompt: "What is the emotional association a word carries beyond its literal dictionary definition?", choices: ["Denotation", "Connotation", "Syntax", "Citation"], ans: 1 },
-      { prompt: "Which Phoenician city-state gave its name to the Greek word for book ('biblia')?", choices: ["Tyre", "Carthage", "Byblos", "Sidon"], ans: 2 },
-      { prompt: "What Zhou Chinese principle stated heaven granted a just ruler the right to govern?", choices: ["Legalism", "Filial Piety", "Mandate of Heaven", "Daoism"], ans: 2 },
-      { prompt: "In argumentative writing, what does CER stand for?", choices: ["Claim, Evidence, Reasoning", "Context, Essay, Review", "Character, Event, Resolution", "Cite, Explain, Repeat"], ans: 0 }
+      { prompt: "What is the emotional association a word carries beyond its literal dictionary definition?", choices: ["Connotation", "Denotation", "Syntax", "Citation"], ans: 0 },
+      { prompt: "In argumentative writing, what does CER stand for?", choices: ["Claim, Evidence, Reasoning", "Context, Essay, Review", "Character, Event, Resolution", "Cite, Explain, Repeat"], ans: 0 },
+      { prompt: "In MLA format, how should a parenthetical in-text citation appear for a quote on page 245 by Anne Frank?", choices: ["(Frank 245)", "(Frank, p. 245)", "(Anne Frank, 245)", "(p. 245 Frank)"], ans: 0 },
+      { prompt: "Which word is a synonym for 'benevolent'?", choices: ["Kindhearted", "Hostile", "Reckless", "Reluctant"], ans: 0 },
+      { prompt: "What is the central message or universal lesson about life in a story or play?", choices: ["Theme", "Plot", "Setting", "Dialogue"], ans: 0 },
+      { prompt: "In a script, what are the italicized instructions telling actors how to move or speak called?", choices: ["Stage Directions", "Monologue", "Foreshadowing", "Prologue"], ans: 0 },
+      { prompt: "Which sentence uses a semicolon correctly?", choices: ["The attic was silent; everyone held their breath.", "The attic; was silent everyone held their breath.", "The attic was silent; and everyone waited.", "The attic was; silent, everyone waited."], ans: 0 },
+      { prompt: "What does the prefix 'anti-' mean in words like 'antidote' and 'antisocial'?", choices: ["Against or opposite", "Before", "Under", "Together"], ans: 0 },
+      { prompt: "What is a counterargument in an argumentative essay?", choices: ["An opposing viewpoint that the writer addresses and refutes", "The final sentence of the conclusion", "A direct quote from a dictionary", "A list of MLA sources"], ans: 0 },
+      { prompt: "Which word means 'impossible to avoid or prevent'?", choices: ["Inevitable", "Ambiguous", "Plausible", "Trivial"], ans: 0 },
+      { prompt: "In *The Diary of Anne Frank*, why does Anne's diary remain hopeful despite danger?", choices: ["She believes people are truly good at heart", "She expects the war to end the next morning", "She has already escaped to Switzerland", "She never notices any hardship"], ans: 0 },
+      { prompt: "What type of figurative language compares two unlike things WITHOUT using 'like' or 'as'?", choices: ["Metaphor", "Simile", "Hyperbole", "Personification"], ans: 0 },
+      { prompt: "Which transition phrase best introduces contrasting evidence?", choices: ["On the other hand,", "For example,", "Furthermore,", "In addition,"], ans: 0 },
+      { prompt: "What is the literal dictionary definition of a word called?", choices: ["Denotation", "Connotation", "Allusion", "Tone"], ans: 0 },
+      { prompt: "Which sentence is written in active voice?", choices: ["Mieps brought rations to the Secret Annex.", "Rations were brought to the Secret Annex by Miep.", "The Annex was hidden behind a bookcase.", "The footsteps were heard downstairs."], ans: 0 }
+    ];
+
+    const GAME_HISTORY_DECK = [
+      { prompt: "What are the first five books of the Hebrew Bible containing the laws given to Moses called?", choices: ["The Torah", "The Iliad", "The Vedas", "The Twelve Tables"], ans: 0 },
+      { prompt: "In ancient India, what term describes the duty or moral path each person must follow?", choices: ["Dharma", "Karma", "Nirvana", "Caste"], ans: 0 },
+      { prompt: "Which Phoenician city-state gave its name to the Greek word for book ('biblia')?", choices: ["Byblos", "Tyre", "Carthage", "Sidon"], ans: 0 },
+      { prompt: "What Zhou Chinese principle stated heaven granted a just ruler the right to govern?", choices: ["Mandate of Heaven", "Legalism", "Filial Piety", "Daoism"], ans: 0 },
+      { prompt: "How did the Greeks modify the 22-letter Phoenician alphabet?", choices: ["They added symbols for vowel sounds", "They replaced all letters with pictograms", "They reduced it to 10 letters", "They carved it only on pyramids"], ans: 0 },
+      { prompt: "Which Mauryan emperor converted to Buddhism after a bloody war and sent peaceful missionaries across Asia?", choices: ["Asoka", "Chandragupta", "Qin Shi Huangdi", "Cyrus"], ans: 0 },
+      { prompt: "Which Persian ruler allowed the Jewish people to return from the Babylonian Exile and rebuild their Temple?", choices: ["Cyrus the Great", "Nebuchadnezzar", "Hammurabi", "Darius"], ans: 0 },
+      { prompt: "What Chinese philosophy taught rulers must enforce strict laws and harsh punishments?", choices: ["Legalism", "Confucianism", "Daoism", "Buddhism"], ans: 0 },
+      { prompt: "Which two planned cities in the Indus Valley featured grid streets and indoor plumbing?", choices: ["Harappa and Mohenjo-Daro", "Athens and Sparta", "Ur and Babylon", "Memphis and Thebes"], ans: 0 },
+      { prompt: "What crucial mathematical concept was developed during India's Gupta Golden Age?", choices: ["The concept of zero and base-10 decimals", "Roman numerals", "Cuneiform", "Algebraic graphing"], ans: 0 },
+      { prompt: "What is the Confucian duty of children to respect, obey, and care for their parents and elders called?", choices: ["Filial piety", "Reincarnation", "Nirvana", "Ahimsa"], ans: 0 },
+      { prompt: "How did the Han Dynasty select qualified government officials?", choices: ["Civil service exams based on Confucianism", "Random lottery", "Hereditary noble birth only", "Foreign merchants"], ans: 0 },
+      { prompt: "Which Carthaginian general led troops and war elephants across the Alps to invade Italy?", choices: ["Hannibal", "Scipio", "Pericles", "Augustus"], ans: 0 },
+      { prompt: "What did Emperor Constantine's Edict of Milan (A.D. 313) accomplish?", choices: ["Granted religious toleration to Christians", "Divided Rome into four kingdoms", "Banned all trade on the Silk Road", "Ended the Punic Wars"], ans: 0 },
+      { prompt: "How did the Aztecs adapt to farming on swampy Lake Texcoco?", choices: ["Built floating garden islands called chinampas", "Carved mountain terraces", "Imported wheat from Rome", "Drained the Pacific Ocean"], ans: 0 },
+      { prompt: "How did the Inca adapt to farming in the steep Andes Mountains?", choices: ["Built terrace farms carved into mountainsides", "Built floating chinampas", "Used wheeled tractors", "Farmed only in coastal swamps"], ans: 0 }
     ];
 
     const GAME_SCIENCE_DECK = [
       { prompt: "Lemon juice has a pH of 2.0. Is it an Acid, Base, or Neutral?", choices: ["Acid", "Base", "Neutral"], ans: 0 },
-      { prompt: "Pure distilled water has a pH of 7.0. Is it an Acid, Base, or Neutral?", choices: ["Acid", "Base", "Neutral"], ans: 2 },
-      { prompt: "Baking soda solution has a pH of 9.0 and turns red litmus paper blue. Is it an Acid, Base, or Neutral?", choices: ["Acid", "Base", "Neutral"], ans: 1 },
-      { prompt: "20 g of baking soda reacts with 30 g of vinegar in a sealed bag. What is the final mass?", choices: ["10 g", "50 g", "600 g"], ans: 1 },
+      { prompt: "Pure distilled water has a pH of 7.0. Is it an Acid, Base, or Neutral?", choices: ["Neutral", "Acid", "Base"], ans: 0 },
+      { prompt: "Baking soda solution has a pH of 9.0 and turns red litmus paper blue. Is it an Acid, Base, or Neutral?", choices: ["Base", "Acid", "Neutral"], ans: 0 },
+      { prompt: "20 g of baking soda reacts with 30 g of vinegar in a sealed bag. What is the final mass?", choices: ["50 g", "10 g", "600 g"], ans: 0 },
       { prompt: "An object has a density of 0.65 g/cm³. In water (1.0 g/mL), will it Sink or Float?", choices: ["Float", "Sink", "Dissolve"], ans: 0 },
-      { prompt: "Rusting iron and burning wood produce new substances. Are they Physical or Chemical changes?", choices: ["Chemical Change", "Physical Change"], ans: 0 }
+      { prompt: "Rusting iron and burning wood produce new substances. Are they Physical or Chemical changes?", choices: ["Chemical Change", "Physical Change"], ans: 0 },
+      { prompt: "If 14 g of CO₂ gas escapes from a 60 g reaction in an open beaker, what mass remains on the scale?", choices: ["46 g", "74 g", "60 g"], ans: 0 },
+      { prompt: "Gold (Au) is made of only one kind of atom on the Periodic Table. It is classified as an:", choices: ["Element", "Compound", "Heterogeneous mixture"], ans: 0 },
+      { prompt: "How can you separate iron filings mixed with sand?", choices: ["Use a magnet", "Use a coffee filter", "Freeze the mixture"], ans: 0 },
+      { prompt: "When an acid (HCl) and a base (NaOH) neutralize each other, they form salt and:", choices: ["Water", "Oxygen gas", "Pure iron"], ans: 0 },
+      { prompt: "A rock has a mass of 45 g and a volume of 15 cm³. What is its density ($D = m/V$)?", choices: ["3 g/cm³", "30 g/cm³", "675 g/cm³"], ans: 0 },
+      { prompt: "Cutting a solid gold bar in half does what to its density?", choices: ["Density stays the same", "Density is cut in half", "Density doubles"], ans: 0 },
+      { prompt: "Which ions do acids release when dissolved in water?", choices: ["Hydrogen ions ($H^+$)", "Hydroxide ions ($OH^-$)", "Sodium ions ($Na^+$)"], ans: 0 },
+      { prompt: "When two clear liquids mix and suddenly form a new solid, that solid is called a:", choices: ["Precipitate", "Solution", "Solvent"], ans: 0 },
+      { prompt: "Chopping a wooden log into smaller pieces is an example of a:", choices: ["Physical change", "Chemical change", "Nuclear reaction"], ans: 0 },
+      { prompt: "In a density column with honey (1.42 g/mL), water (1.00 g/mL), and oil (0.92 g/mL), which liquid sinks to the bottom?", choices: ["Honey", "Water", "Vegetable oil"], ans: 0 }
     ];
+
+    
+    function getActiveRewardCatalog() {
+      const custom = appState?.settings?.rewardCosts || {};
+      return REWARD_CATALOG.map(r => {
+        const cfg = custom[r.id];
+        const cost = (cfg && Number(cfg.cost) > 0) ? Number(cfg.cost) : r.cost;
+        const title = (cfg && cfg.title && cfg.title.trim()) ? cfg.title.trim() : r.title;
+        const desc = `Redeem ${cost} pts for ${title.toLowerCase()}.`;
+        return { ...r, cost, title, desc };
+      });
+    }
+
+    function getStudentRewardWallet(studentId) {
+      if (!appState.rewardBank) appState.rewardBank = {};
+      if (!appState.rewardBank[studentId]) {
+        appState.rewardBank[studentId] = { points: 0, lifetimeEarned: 0, dailyCounts: {}, redemptions: [] };
+      }
+      const w = appState.rewardBank[studentId];
+      if (!w.dailyCounts) w.dailyCounts = {};
+      if (!w.redemptions) w.redemptions = [];
+      return w;
+    }
+
+    function getTodayGamesUsedCount(studentId) {
+      const w = getStudentRewardWallet(studentId);
+      return Number(w.dailyCounts[getLocalTodayISO()] || 0);
+    }
+
+    function awardGamePointsToStudent(studentId, ptsEarned, subjectLabel) {
+      const w = getStudentRewardWallet(studentId);
+      const today = getLocalTodayISO();
+      w.dailyCounts[today] = Number(w.dailyCounts[today] || 0) + 1;
+      w.points = Number(w.points || 0) + ptsEarned;
+      w.lifetimeEarned = Number(w.lifetimeEarned || 0) + ptsEarned;
+      saveState(ptsEarned > 0 ? `+${ptsEarned} Reward Points earned! (${w.points} pts total)` : "Attempt recorded — 0 points earned");
+    }
+
+    window.redeemStudentReward = (rewardId) => {
+      const rew = getActiveRewardCatalog().find(r => r.id === rewardId);
+      if (!rew) return;
+      const w = getStudentRewardWallet(authenticatedStudentId);
+      if ((w.points || 0) < rew.cost) {
+        showSavedToast(`Need ${rew.cost} pts to redeem ${rew.title}`);
+        return;
+      }
+      if (!confirm(`Redeem ${rew.cost} points for "${rew.title}"? Your parent will be notified so it can be applied!`)) return;
+      w.points -= rew.cost;
+      const entry = {
+        id: "red_" + Date.now(),
+        studentId: authenticatedStudentId,
+        rewardId: rew.id,
+        title: rew.title,
+        cost: rew.cost,
+        date: getLocalTodayISO(),
+        fulfilled: false
+      };
+      w.redemptions.unshift(entry);
+      if (!appState.settings.announcements) appState.settings.announcements = [];
+      appState.settings.announcements.unshift({
+        id: "ann_rew_" + Date.now(),
+        date: getLocalTodayISO(),
+        title: `🎁 Reward Redeemed by ${getStudentById(authenticatedStudentId)?.name || 'Student'}`,
+        body: `Redeemed ${rew.cost} points for: ${rew.title}`
+      });
+      saveState(`Redeemed "${rew.title}"! (-${rew.cost} pts)`);
+    };
+
+    window.toggleRedemptionFulfilled = (studentId, redId) => {
+      if (isObserverMode) return;
+      const w = getStudentRewardWallet(studentId);
+      const item = (w.redemptions || []).find(r => r.id === redId);
+      if (item) {
+        item.fulfilled = !item.fulfilled;
+        saveState("Reward status updated!");
+      }
+    };
 
     window.selectEducationalGame = (gid) => { activeGameId = gid; render(); };
 
     window.guessTreasurePoint = (gx, gy) => {
+      const usedToday = getTodayGamesUsedCount(authenticatedStudentId);
+      if (usedToday >= getDailyGameLimit()) {
+        showSavedToast(`Daily limit reached (${getDailyGameLimit()} questions/day). Come back tomorrow!`);
+        return;
+      }
       const g = gameSession.treasure;
-      if (g.found) return;
+      if (g.found || g.lockedOut) return;
       const dist = Math.abs(gx - g.target.x) + Math.abs(gy - g.target.y);
       if (dist === 0) {
-        g.found = true; g.score += 20; g.streak += 1;
-        g.msg = `🎉 Bullseye! You found the treasure at (${gx}, ${gy})! +20 pts`;
-      } else if (dist <= 2) {
-        g.msg = `🔥 Burning hot! (${gx}, ${gy}) is only ${dist} unit(s) away!`;
-      } else if (dist <= 4) {
-        g.msg = `☀️ Warm! (${gx}, ${gy}) is ${dist} units away.`;
+        const pts = (g.attempts || 0) === 0 ? 10 : 5;
+        g.found = true; g.score += pts; g.streak += 1;
+        g.msg = `🎉 Bullseye at (${gx}, ${gy})! +${pts} pts ${(g.attempts || 0) > 0 ? '(2nd try half credit)' : '(1st try full credit)'}`;
+        awardGamePointsToStudent(authenticatedStudentId, pts, "Pre-Algebra");
       } else {
-        g.msg = `❄️ Cold! (${gx}, ${gy}) is ${dist} units away. Check your signs (+/-)!`;
+        g.attempts = (g.attempts || 0) + 1;
+        if (g.attempts === 1) {
+          const hint = dist <= 2 ? "🔥 Very close!" : (dist <= 4 ? "☀️ Getting warm!" : "❄️ Far away — check x then y signs (+/-).");
+          g.msg = `Not (${gx}, ${gy}) — ${hint} Try 1 more time for half credit (5 pts)!`;
+          render();
+        } else {
+          g.lockedOut = true; g.streak = 0;
+          g.msg = `❌ Out of tries for this round (0 pts). Click "New Coordinate Target" for the next challenge!`;
+          awardGamePointsToStudent(authenticatedStudentId, 0, "Pre-Algebra");
+        }
       }
-      render();
     };
 
     window.nextTreasureRound = () => {
@@ -965,12 +1122,20 @@
       const ry = Math.floor(Math.random() * 11) - 5;
       gameSession.treasure.target = { x: rx, y: ry };
       gameSession.treasure.found = false;
+      gameSession.treasure.lockedOut = false;
+      gameSession.treasure.attempts = 0;
       gameSession.treasure.msg = `New Treasure hidden! Find (${rx}, ${ry}) on the grid!`;
       render();
     };
 
     window.plotSlopeGamePoint = (gx, gy) => {
+      const usedToday = getTodayGamesUsedCount(authenticatedStudentId);
+      if (usedToday >= getDailyGameLimit()) {
+        showSavedToast(`Daily limit reached (${getDailyGameLimit()} questions/day). Come back tomorrow!`);
+        return;
+      }
       const g = gameSession.slope;
+      if (g.solved || g.lockedOut) return;
       const idx = g.points.findIndex(p => p.x === gx && p.y === gy);
       if (idx !== -1) { g.points.splice(idx, 1); render(); return; }
       if (g.points.length >= 2) g.points.shift();
@@ -978,14 +1143,25 @@
       if (g.points.length === 2) {
         const ok = g.points.every(p => p.y === g.m * p.x + g.b);
         if (ok) {
-          g.score += 25; g.streak += 1;
-          g.msg = `🚀 Direct Hit! Both points lie on y = ${g.m}x ${g.b >= 0 ? '+ ' + g.b : '- ' + Math.abs(g.b)}! +25 pts`;
+          const pts = (g.attempts || 0) === 0 ? 10 : 5;
+          g.solved = true; g.score += pts; g.streak += 1;
+          g.msg = `🚀 Direct Hit on y = ${g.m}x ${g.b >= 0 ? '+ ' + g.b : '- ' + Math.abs(g.b)}! +${pts} pts ${(g.attempts || 0) > 0 ? '(2nd try half credit)' : '(1st try full credit)'}`;
+          awardGamePointsToStudent(authenticatedStudentId, pts, "Pre-Algebra");
         } else {
-          g.streak = 0;
-          g.msg = `❌ Missed! Check y = ${g.m}x ${g.b >= 0 ? '+ ' + g.b : '- ' + Math.abs(g.b)} (start at y-intercept b = ${g.b}, then use slope m = ${g.m}).`;
+          g.attempts = (g.attempts || 0) + 1;
+          if (g.attempts === 1) {
+            g.points = [];
+            g.msg = `❌ Not quite on the line! Clear and try 1 more time for half credit (5 pts). Tip: plug in x = 0 and x = 1.`;
+            render();
+          } else {
+            g.lockedOut = true; g.streak = 0;
+            g.msg = `❌ Out of tries for this equation (0 pts). Click "Next Equation" to continue!`;
+            awardGamePointsToStudent(authenticatedStudentId, 0, "Pre-Algebra");
+          }
         }
+      } else {
+        render();
       }
-      render();
     };
 
     window.nextSlopeRound = () => {
@@ -994,27 +1170,73 @@
       gameSession.slope.m = slopes[Math.floor(Math.random() * slopes.length)];
       gameSession.slope.b = intercepts[Math.floor(Math.random() * intercepts.length)];
       gameSession.slope.points = [];
+      gameSession.slope.solved = false;
+      gameSession.slope.lockedOut = false;
+      gameSession.slope.attempts = 0;
       gameSession.slope.msg = "Plot 2 points on the new equation!";
       render();
     };
 
+    function getFlashcardDeckByKey(deckKey) {
+      if (deckKey === "math") return GAME_MATH_DECK;
+      if (deckKey === "vocab") return GAME_VOCAB_DECK;
+      if (deckKey === "history") return GAME_HISTORY_DECK;
+      return GAME_SCIENCE_DECK;
+    }
+
     window.answerFlashcardGame = (deckKey, choiceIdx) => {
-      const g = gameSession[deckKey];
-      const deck = deckKey === "vocab" ? GAME_VOCAB_DECK : GAME_SCIENCE_DECK;
-      const item = deck[g.idx % deck.length];
-      if (choiceIdx === item.ans) {
-        g.score += 15; g.streak += 1; g.answered = true;
-        g.msg = "✓ Correct! +15 pts";
-      } else {
-        g.streak = 0;
-        g.msg = `Not quite — the correct answer is "${item.choices[item.ans]}".`;
+      const usedToday = getTodayGamesUsedCount(authenticatedStudentId);
+      if (usedToday >= getDailyGameLimit()) {
+        showSavedToast(`Daily limit reached (${getDailyGameLimit()} questions/day). Come back tomorrow!`);
+        return;
       }
-      render();
+      if (!gameSession[deckKey]) {
+        gameSession[deckKey] = { idx: 0, score: 0, streak: 0, answered: false, attempts: 0, wrongChoices: [], msg: "" };
+      }
+      const g = gameSession[deckKey];
+      if (g.answered) return;
+      if (!g.wrongChoices) g.wrongChoices = [];
+      if (g.wrongChoices.includes(choiceIdx)) return;
+
+      const deck = getFlashcardDeckByKey(deckKey);
+      const item = deck[g.idx % deck.length];
+
+      if (choiceIdx === item.ans) {
+        const pts = (g.attempts || 0) === 0 ? 10 : 5;
+        g.score += pts;
+        g.streak += 1;
+        g.answered = true;
+        g.msg = (g.attempts || 0) === 0
+          ? `✓ Correct on your 1st try! +${pts} pts`
+          : `✓ Correct on your 2nd try! +${pts} pts (Half Credit)`;
+        awardGamePointsToStudent(authenticatedStudentId, pts, deckKey);
+      } else {
+        g.attempts = (g.attempts || 0) + 1;
+        g.wrongChoices.push(choiceIdx);
+        if (g.attempts === 1) {
+          // Do NOT reveal the answer — let the student try one more time for half credit!
+          g.msg = "✗ Not quite! That choice is eliminated — try again for half credit (5 pts).";
+          render();
+        } else {
+          // 2nd miss -> 0 points, reveal correct answer, move to next
+          g.streak = 0;
+          g.answered = true;
+          g.msg = `✗ Incorrect on 2nd try (0 pts). The correct answer was "${item.choices[item.ans]}".`;
+          awardGamePointsToStudent(authenticatedStudentId, 0, deckKey);
+        }
+      }
     };
 
     window.nextFlashcardRound = (deckKey) => {
+      if (!gameSession[deckKey]) {
+        gameSession[deckKey] = { idx: 0, score: 0, streak: 0, answered: false, attempts: 0, wrongChoices: [], msg: "" };
+      }
       const g = gameSession[deckKey];
-      g.idx += 1; g.answered = false; g.msg = "";
+      g.idx += 1;
+      g.answered = false;
+      g.attempts = 0;
+      g.wrongChoices = [];
+      g.msg = "";
       render();
     };
 
@@ -1346,7 +1568,115 @@
       activeStudentWorkDraft = null;
       exitStrictSessionCleanup(); saveState("Assignment submitted!");
     };
-    window.addReadingLogEntry = (e) => { e.preventDefault(); appState.readingLogs.unshift({ id: "read_" + Date.now(), studentId: authenticatedStudentId, title: document.getElementById("read_title").value.trim(), author: document.getElementById("read_author").value.trim(), pages: Number(document.getElementById("read_pages").value) || 0, dateFinished: document.getElementById("read_date").value, rating: Number(document.getElementById("read_rating").value) || 5, reflection: document.getElementById("read_reflection").value.trim() }); saveState("Book logged!"); };
+    window.addReadingLogEntry = (e) => {
+      e.preventDefault();
+      const title = document.getElementById("read_title").value.trim();
+      const author = document.getElementById("read_author").value.trim();
+      const pagesRead = Number(document.getElementById("read_pages").value) || 0;
+      const logDate = document.getElementById("read_date").value || getLocalTodayISO();
+      const description = document.getElementById("read_desc").value.trim();
+      const reflection = document.getElementById("read_reflection").value.trim();
+      const finishedBook = document.getElementById("read_finished_book").checked;
+
+      const entryId = "read_" + Date.now();
+      appState.readingLogs.unshift({
+        id: entryId,
+        studentId: authenticatedStudentId,
+        title,
+        author,
+        pages: pagesRead,
+        dateFinished: logDate,
+        description,
+        reflection,
+        finishedBook,
+        bookQuiz: null,
+        bookQuizResult: null
+      });
+
+      if (finishedBook) {
+        if (!appState.settings.announcements) appState.settings.announcements = [];
+        appState.settings.announcements.unshift({
+          id: "ann_book_" + Date.now(),
+          date: getLocalTodayISO(),
+          title: `📚 Book Finished: "${title}" by ${author}`,
+          body: `${getStudentById(authenticatedStudentId)?.name || 'Student'} finished reading "${title}"! Ready for a Book Quiz in the Reading Log.`
+        });
+        saveState(`Daily reading logged & "${title}" marked FINISHED! 🎉`);
+      } else {
+        saveState("Daily reading log saved!");
+      }
+    };
+
+    let activeBookQuizBuilderId = null;
+    let bookQuizDraftQuestions = [
+      { prompt: "", options: ["", "", "", ""], correctIndex: 0 },
+      { prompt: "", options: ["", "", "", ""], correctIndex: 0 },
+      { prompt: "", options: ["", "", "", ""], correctIndex: 0 }
+    ];
+
+    window.openBookQuizBuilder = (readLogId) => {
+      const entry = (appState.readingLogs || []).find(r => r.id === readLogId);
+      if (!entry) return;
+      activeBookQuizBuilderId = readLogId;
+      if (entry.bookQuiz && Array.isArray(entry.bookQuiz.questions) && entry.bookQuiz.questions.length) {
+        bookQuizDraftQuestions = structuredClone(entry.bookQuiz.questions);
+      } else {
+        bookQuizDraftQuestions = [
+          { prompt: `What was the main conflict or turning point in "${entry.title}"?`, options: ["", "", "", ""], correctIndex: 0 },
+          { prompt: `How did the main character change by the end of "${entry.title}"?`, options: ["", "", "", ""], correctIndex: 0 },
+          { prompt: `Which theme best describes "${entry.title}" by ${entry.author}?`, options: ["", "", "", ""], correctIndex: 0 }
+        ];
+      }
+      render();
+    };
+
+    window.addBookQuizDraftQuestion = () => {
+      bookQuizDraftQuestions.push({ prompt: "", options: ["", "", "", ""], correctIndex: 0 });
+      render();
+    };
+
+    window.saveBookQuizForLog = (e, readLogId) => {
+      e.preventDefault();
+      if (isObserverMode) return;
+      const entry = (appState.readingLogs || []).find(r => r.id === readLogId);
+      if (!entry) return;
+      const qs = [];
+      bookQuizDraftQuestions.forEach((_, idx) => {
+        const pEl = document.getElementById(`bqb_p_${idx}`);
+        if (!pEl || !pEl.value.trim()) return;
+        const opts = [0, 1, 2, 3].map(oi => document.getElementById(`bqb_o_${idx}_${oi}`)?.value.trim() || "");
+        const corr = Number(document.getElementById(`bqb_c_${idx}`)?.value || 0);
+        qs.push({ prompt: pEl.value.trim(), options: opts, correctIndex: corr });
+      });
+      if (!qs.length) { alert("Add at least one quiz question."); return; }
+      entry.bookQuiz = { createdAt: getLocalTodayISO(), questions: qs };
+      activeBookQuizBuilderId = null;
+      saveState(`Book Quiz published for "${entry.title}"!`);
+    };
+
+    window.submitStudentBookQuiz = (e, readLogId) => {
+      e.preventDefault();
+      const entry = (appState.readingLogs || []).find(r => r.id === readLogId);
+      if (!entry || !entry.bookQuiz) return;
+      let right = 0;
+      const chosen = [];
+      entry.bookQuiz.questions.forEach((q, idx) => {
+        const sel = document.querySelector(`input[name="sbq_${readLogId}_${idx}"]:checked`);
+        const val = sel ? Number(sel.value) : -1;
+        chosen.push(val);
+        if (val === Number(q.correctIndex)) right++;
+      });
+      const total = entry.bookQuiz.questions.length;
+      const pct = Math.round((right / total) * 100);
+      entry.bookQuizResult = {
+        score: right,
+        total,
+        pct,
+        chosen,
+        completedAt: getLocalTodayISO()
+      };
+      saveState(`Book Quiz submitted: ${right}/${total} (${pct}%)!`);
+    };
     window.addActivityLogEntry = (e) => { e.preventDefault(); appState.activityLogs.unshift({ id: "act_" + Date.now(), studentId: authenticatedStudentId, date: document.getElementById("act_date").value, type: document.getElementById("act_type").value, organization: document.getElementById("act_org").value.trim(), description: document.getElementById("act_desc").value.trim(), hours: parseFloat(document.getElementById("act_hours").value) || 0, verifiedByParent: false }); saveState("Hours saved!"); };
     window.addPortfolioShowcaseItem = (e) => { e.preventDefault(); appState.portfolioShowcase.unshift({ id: "port_" + Date.now(), studentId: authenticatedStudentId, subject: document.getElementById("port_subject").value, title: document.getElementById("port_title").value.trim(), date: new Date().toISOString().slice(0, 10), description: document.getElementById("port_desc").value.trim(), linkUrl: document.getElementById("port_link").value.trim() }); saveState("Pinned to Showcase!"); };
 
@@ -1553,7 +1883,25 @@
       appState.settings.parentObservers = (appState.settings.parentObservers || []).filter(o => o.id !== obsId);
       saveState("Parent observer removed!");
     };
-    window.saveGeneralSettings = (e) => { e.preventDefault(); if (isObserverMode) return; appState.settings.schoolYear = document.getElementById("set_school_year").value.trim() || "2026–2027"; appState.settings.readingGoalBooks = Number(document.getElementById("set_reading_goal").value) || 20; const pin = document.getElementById("set_parent_pin").value.trim(); if (pin.length >= 4) appState.settings.parentPin = pin; saveState("Settings saved!"); };
+    window.saveGeneralSettings = (e) => {
+      e.preventDefault(); if (isObserverMode) return;
+      appState.settings.schoolYear = document.getElementById("set_school_year").value.trim() || "2026–2027";
+      appState.settings.readingGoalBooks = Number(document.getElementById("set_reading_goal").value) || 20;
+      const pin = document.getElementById("set_parent_pin").value.trim();
+      if (pin.length >= 4) appState.settings.parentPin = pin;
+      appState.settings.dailyGameLimit = Math.max(1, Number(document.getElementById("set_daily_game_limit")?.value) || getDailyGameLimit());
+      const rc = {};
+      REWARD_CATALOG.forEach(r => {
+        const cEl = document.getElementById(`rew_cost_${r.id}`);
+        const tEl = document.getElementById(`rew_title_${r.id}`);
+        rc[r.id] = {
+          cost: cEl ? Math.max(1, Number(cEl.value) || r.cost) : r.cost,
+          title: tEl && tEl.value.trim() ? tEl.value.trim() : r.title
+        };
+      });
+      appState.settings.rewardCosts = rc;
+      saveState("Settings & reward point costs saved!");
+    };
 
     // 2-Way CSV Export, Deduplication & Upsert Importer
     function csvEscape(v) { const s = String(v ?? ""); return (s.includes('"') || s.includes(',') || s.includes('\n')) ? '"' + s.replace(/"/g, '""') + '"' : s; }
@@ -2259,42 +2607,104 @@
         return `<svg viewBox="0 0 ${size} ${size}" class="w-72 h-72 bg-white rounded-2xl border border-slate-300 shadow-inner select-none">${lines}${extra}${markers}${gem}${hits}</svg>`;
       };
 
-      const tr = gameSession.treasure, sl = gameSession.slope, vo = gameSession.vocab, sc = gameSession.science;
-      const totalGamePts = tr.score + sl.score + vo.score + sc.score;
-      const vItem = GAME_VOCAB_DECK[vo.idx % GAME_VOCAB_DECK.length];
-      const sItem = GAME_SCIENCE_DECK[sc.idx % GAME_SCIENCE_DECK.length];
+      const wallet = getStudentRewardWallet(student.id);
+      const usedToday = getTodayGamesUsedCount(student.id);
+      const remainingToday = Math.max(0, getDailyGameLimit() - usedToday);
+      const limitReached = remainingToday === 0;
+
+      const tr = gameSession.treasure, sl = gameSession.slope;
+      if (!gameSession.math) gameSession.math = { idx: 0, score: 0, streak: 0, answered: false, attempts: 0, wrongChoices: [], msg: "" };
+      if (!gameSession.history) gameSession.history = { idx: 0, score: 0, streak: 0, answered: false, attempts: 0, wrongChoices: [], msg: "" };
+
+      const renderQuizDeckCard = (deckKey, badgeText, badgeClass, deckArr) => {
+        const g = gameSession[deckKey];
+        const item = deckArr[g.idx % deckArr.length];
+        const wrongSet = new Set(g.wrongChoices || []);
+        return `
+          <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm max-w-2xl space-y-4">
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <span class="px-3 py-1 rounded-full ${badgeClass} text-xs font-extrabold">${badgeText} (Q ${(g.idx % deckArr.length) + 1} of ${deckArr.length})</span>
+              <span class="text-xs font-extrabold text-sage-700">1st Try: 10 pts • 2nd Try: 5 pts • Streak: ${g.streak}</span>
+            </div>
+            <h3 class="text-lg font-display font-extrabold text-ink">${formatMathOption(item.prompt)}</h3>
+            <div class="grid sm:grid-cols-2 gap-2.5">
+              ${item.choices.map((c, idx) => {
+                const isEliminated = wrongSet.has(idx);
+                const isFinalRight = g.answered && idx === item.ans;
+                return `
+                  <button type="button"
+                    ${(g.answered || isEliminated || limitReached) ? 'disabled' : ''}
+                    onclick="answerFlashcardGame('${deckKey}', ${idx})"
+                    class="p-3.5 rounded-2xl border text-left text-xs font-bold transition ${
+                      isFinalRight ? 'border-emerald-500 bg-emerald-50 text-emerald-900' :
+                      (isEliminated ? 'border-red-300 bg-red-50/70 text-red-400 line-through cursor-not-allowed' :
+                      'hover:bg-slate-50 border-slate-200 text-ink')
+                    }">
+                    ${formatMathOption(c)}
+                    ${isEliminated ? '<span class="block text-[10px] font-normal no-underline text-red-500 mt-0.5">✗ Eliminated — try another</span>' : ''}
+                  </button>
+                `;
+              }).join("")}
+            </div>
+            ${g.msg ? `
+              <div class="p-3.5 rounded-2xl ${g.answered ? 'bg-sage-50 border border-sage-200' : 'bg-amberwarm-50 border border-amberwarm-200'} text-xs font-bold text-ink flex flex-wrap justify-between items-center gap-2">
+                <span>${g.msg}</span>
+                ${g.answered && !limitReached ? `<button type="button" onclick="nextFlashcardRound('${deckKey}')" class="px-4 py-1.5 rounded-xl bg-sage-500 text-white font-extrabold">Next Question →</button>` : ''}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      };
 
       return `
         <div class="space-y-6">
           <div class="bg-white rounded-3xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span class="text-xs font-extrabold uppercase text-tealhub-600">Interactive Skill Builders</span>
-              <h2 class="text-2xl font-display font-extrabold text-ink">🎮 Sunshine Learning Games Arcade</h2>
-              <p class="text-xs text-slate-500">Practice coordinate graphing, linear equations, ELA/History vocabulary, and Science concepts!</p>
+              <span class="text-xs font-extrabold uppercase text-tealhub-600">Practice &amp; Earn Real Rewards</span>
+              <h2 class="text-2xl font-display font-extrabold text-ink">🎮 Sunshine Learning Games &amp; Rewards</h2>
+              <p class="text-xs text-slate-500">1st Try = <strong>10 pts</strong> • 2nd Try = <strong>5 pts (Half Credit)</strong> • 2nd Miss = <strong>0 pts</strong>. Daily cap: <strong>${getDailyGameLimit()} questions/day</strong>.</p>
             </div>
-            <div class="px-5 py-2.5 rounded-2xl bg-amberwarm-400 text-ink font-display font-extrabold text-sm shadow-sm">
-              🏆 Arcade Score: ${totalGamePts} pts
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="px-4 py-2.5 rounded-2xl bg-slate-100 text-ink text-xs font-extrabold">
+                📅 Today: <span class="${limitReached ? 'text-red-600' : 'text-tealhub-600'}">${usedToday} / ${getDailyGameLimit()}</span> used
+              </div>
+              <div class="px-5 py-2.5 rounded-2xl bg-amberwarm-400 text-ink font-display font-extrabold text-sm shadow-sm">
+                🏆 Reward Balance: ${wallet.points || 0} pts
+              </div>
             </div>
           </div>
 
+          ${limitReached ? `
+            <div class="p-4 rounded-2xl bg-amberwarm-50 border-2 border-amberwarm-400 text-xs sm:text-sm font-bold text-ink flex items-center justify-between">
+              <span>🌙 You’ve completed all <strong>${getDailyGameLimit()} daily challenge questions</strong> for today! Great job—come back tomorrow for more points, or redeem your points below.</span>
+            </div>
+          ` : ''}
+
           <div class="flex flex-wrap gap-2">
             ${[
-              { id: "coord-treasure", label: "💎 Coordinate Treasure Hunt (Math)" },
-              { id: "slope-laser", label: "📈 Slope-Intercept Line Builder (Pre-Algebra)" },
-              { id: "vocab-sprint", label: "📚 ELA & World History Blitz" },
-              { id: "science-lab", label: "🧪 Chemistry & pH Lab Challenge" }
+              { id: "math-quiz", label: "🧮 Pre-Algebra Quiz (16 Qs)" },
+              { id: "vocab-sprint", label: "📖 Language Arts 3 Blitz (16 Qs)" },
+              { id: "history-quiz", label: "🏛️ World History Challenge (16 Qs)" },
+              { id: "science-lab", label: "🧪 Science 3 Lab Challenge (16 Qs)" },
+              { id: "coord-treasure", label: "💎 Coordinate Treasure Hunt" },
+              { id: "slope-laser", label: "📈 Slope Line Builder" }
             ].map(g => `<button type="button" onclick="selectEducationalGame('${g.id}')" class="px-4 py-2.5 rounded-2xl text-xs font-extrabold transition ${activeGameId === g.id ? 'bg-tealhub-500 text-white shadow-sm' : 'bg-white text-slate-700 hover:bg-white/80'}">${g.label}</button>`).join("")}
           </div>
+
+          ${activeGameId === "math-quiz" ? renderQuizDeckCard("math", "Pre-Algebra Challenge", "bg-terracotta-500/10 text-terracotta-500", GAME_MATH_DECK) : ''}
+          ${activeGameId === "vocab-sprint" ? renderQuizDeckCard("vocab", "Language Arts 3 Advanced", "bg-tealhub-500/10 text-tealhub-600", GAME_VOCAB_DECK) : ''}
+          ${activeGameId === "history-quiz" ? renderQuizDeckCard("history", "World History Challenge", "bg-amberwarm-100 text-amberwarm-600", GAME_HISTORY_DECK) : ''}
+          ${activeGameId === "science-lab" ? renderQuizDeckCard("science", "Comprehensive Science 3", "bg-sage-50 text-sage-700", GAME_SCIENCE_DECK) : ''}
 
           ${activeGameId === "coord-treasure" ? `
             <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm grid md:grid-cols-2 gap-6 items-center">
               <div class="flex justify-center">${buildMiniGrid("guessTreasurePoint", [], false, tr.found ? tr.target : null)}</div>
               <div class="space-y-4">
-                <span class="px-3 py-1 rounded-full bg-terracotta-500/10 text-terracotta-500 text-xs font-extrabold">Score: ${tr.score} pts • Streak: ${tr.streak}</span>
+                <span class="px-3 py-1 rounded-full bg-terracotta-500/10 text-terracotta-500 text-xs font-extrabold">1st Try: 10 pts • 2nd Try: 5 pts • Streak: ${tr.streak}</span>
                 <h3 class="text-xl font-display font-extrabold text-ink">Find the Hidden Gem at <span class="text-tealhub-600 font-mono">(${tr.target.x}, ${tr.target.y})</span></h3>
-                <p class="text-xs text-slate-600">Remember: Move horizontally along the <strong>x-axis</strong> first (${tr.target.x >= 0 ? 'right ' + tr.target.x : 'left ' + Math.abs(tr.target.x)}), then vertically along the <strong>y-axis</strong> (${tr.target.y >= 0 ? 'up ' + tr.target.y : 'down ' + Math.abs(tr.target.y)}).</p>
+                <p class="text-xs text-slate-600">Move along the <strong>x-axis</strong> first (${tr.target.x >= 0 ? 'right ' + tr.target.x : 'left ' + Math.abs(tr.target.x)}), then along the <strong>y-axis</strong> (${tr.target.y >= 0 ? 'up ' + tr.target.y : 'down ' + Math.abs(tr.target.y)}). You get up to 2 tries per target.</p>
                 <div class="p-3.5 rounded-2xl bg-slate-50 border text-sm font-bold text-ink">${tr.msg}</div>
-                <button type="button" onclick="nextTreasureRound()" class="px-5 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-bold">New Coordinate Target →</button>
+                <button type="button" ${limitReached ? 'disabled' : ''} onclick="nextTreasureRound()" class="px-5 py-2.5 rounded-xl ${limitReached ? 'bg-slate-200 text-slate-400' : 'bg-sage-500 text-white'} text-xs font-bold">New Coordinate Target →</button>
               </div>
             </div>
           ` : ''}
@@ -2303,45 +2713,62 @@
             <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm grid md:grid-cols-2 gap-6 items-center">
               <div class="flex justify-center">${buildMiniGrid("plotSlopeGamePoint", sl.points, true)}</div>
               <div class="space-y-4">
-                <span class="px-3 py-1 rounded-full bg-tealhub-500/10 text-tealhub-600 text-xs font-extrabold">Score: ${sl.score} pts • Streak: ${sl.streak}</span>
+                <span class="px-3 py-1 rounded-full bg-tealhub-500/10 text-tealhub-600 text-xs font-extrabold">1st Try: 10 pts • 2nd Try: 5 pts • Streak: ${sl.streak}</span>
                 <h3 class="text-xl font-display font-extrabold text-ink">Graph the Linear Equation: <span class="text-terracotta-500 font-mono">y = ${sl.m}x ${sl.b >= 0 ? '+ ' + sl.b : '- ' + Math.abs(sl.b)}</span></h3>
-                <p class="text-xs text-slate-600">Tap <strong>2 points</strong> on the coordinate grid that lie on this line. Tip: Start at the y-intercept <strong>(0, ${sl.b})</strong>, then move up/down by slope <strong>m = ${sl.m}</strong> for each 1 step right!</p>
+                <p class="text-xs text-slate-600">Tap <strong>2 points</strong> on the grid that lie on this line (start at y-intercept <strong>(0, ${sl.b})</strong>, then use slope <strong>m = ${sl.m}</strong>). Up to 2 tries per equation.</p>
                 <div class="p-3.5 rounded-2xl bg-slate-50 border text-sm font-bold text-ink">${sl.msg}</div>
                 <div class="flex gap-2">
                   <button type="button" onclick="gameSession.slope.points=[]; render();" class="px-4 py-2 rounded-xl border text-xs font-bold">↺ Clear Points</button>
-                  <button type="button" onclick="nextSlopeRound()" class="px-5 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-bold">Next Equation →</button>
+                  <button type="button" ${limitReached ? 'disabled' : ''} onclick="nextSlopeRound()" class="px-5 py-2.5 rounded-xl ${limitReached ? 'bg-slate-200 text-slate-400' : 'bg-sage-500 text-white'} text-xs font-bold">Next Equation →</button>
                 </div>
               </div>
             </div>
           ` : ''}
 
-          ${activeGameId === "vocab-sprint" ? `
-            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm max-w-2xl space-y-4">
-              <div class="flex justify-between items-center">
-                <span class="px-3 py-1 rounded-full bg-tealhub-500/10 text-tealhub-600 text-xs font-extrabold">ELA &amp; World History Challenge</span>
-                <span class="text-xs font-extrabold text-sage-700">Score: ${vo.score} pts • Streak: ${vo.streak}</span>
+          <!-- REDEEMABLE REWARDS SHOP -->
+          <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm space-y-4 border border-amberwarm-400/40">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <span class="text-xs font-extrabold uppercase text-amberwarm-600">Rewards Store</span>
+                <h3 class="text-xl font-display font-extrabold text-ink">🎁 Redeem Your Earned Points</h3>
               </div>
-              <h3 class="text-lg font-display font-extrabold text-ink">${vItem.prompt}</h3>
-              <div class="grid sm:grid-cols-2 gap-2.5">
-                ${vItem.choices.map((c, idx) => `<button type="button" onclick="answerFlashcardGame('vocab', ${idx})" class="p-3.5 rounded-2xl border text-left text-xs font-bold hover:bg-slate-50 transition">${c}</button>`).join("")}
-              </div>
-              ${vo.msg ? `<div class="p-3 rounded-xl bg-amberwarm-50 text-xs font-bold text-ink flex justify-between items-center"><span>${vo.msg}</span><button type="button" onclick="nextFlashcardRound('vocab')" class="px-4 py-1.5 rounded-xl bg-sage-500 text-white">Next →</button></div>` : ''}
+              <span class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-amberwarm-100 text-amberwarm-600">Available: ${wallet.points || 0} pts (Lifetime: ${wallet.lifetimeEarned || 0} pts)</span>
             </div>
-          ` : ''}
-
-          ${activeGameId === "science-lab" ? `
-            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm max-w-2xl space-y-4">
-              <div class="flex justify-between items-center">
-                <span class="px-3 py-1 rounded-full bg-sage-50 text-sage-700 text-xs font-extrabold">Comprehensive Science 3 Lab</span>
-                <span class="text-xs font-extrabold text-sage-700">Score: ${sc.score} pts • Streak: ${sc.streak}</span>
-              </div>
-              <h3 class="text-lg font-display font-extrabold text-ink">${sItem.prompt}</h3>
-              <div class="grid sm:grid-cols-3 gap-2.5">
-                ${sItem.choices.map((c, idx) => `<button type="button" onclick="answerFlashcardGame('science', ${idx})" class="p-3.5 rounded-2xl border text-center text-xs font-bold hover:bg-slate-50 transition">${c}</button>`).join("")}
-              </div>
-              ${sc.msg ? `<div class="p-3 rounded-xl bg-amberwarm-50 text-xs font-bold text-ink flex justify-between items-center"><span>${sc.msg}</span><button type="button" onclick="nextFlashcardRound('science')" class="px-4 py-1.5 rounded-xl bg-sage-500 text-white">Next →</button></div>` : ''}
+            <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              ${getActiveRewardCatalog().map(r => {
+                const canAfford = (wallet.points || 0) >= r.cost;
+                return `
+                  <div class="p-4 rounded-2xl border ${canAfford ? 'bg-amberwarm-50/50 border-amberwarm-400' : 'bg-slate-50 border-slate-200'} flex flex-col justify-between gap-3">
+                    <div>
+                      <div class="flex items-center justify-between">
+                        <span class="text-2xl">${r.icon}</span>
+                        <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-white border text-ink">${r.cost} pts</span>
+                      </div>
+                      <h4 class="font-display font-extrabold text-sm text-ink mt-2">${r.title}</h4>
+                      <p class="text-xs text-slate-600 mt-1">${r.desc}</p>
+                    </div>
+                    <button type="button" ${canAfford ? '' : 'disabled'} onclick="redeemStudentReward('${r.id}')"
+                      class="w-full py-2 rounded-xl text-xs font-extrabold transition ${canAfford ? 'bg-sage-500 hover:bg-sage-600 text-white shadow-sm' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}">
+                      ${canAfford ? `Redeem (${r.cost} pts)` : `Need ${r.cost - (wallet.points || 0)} more pts`}
+                    </button>
+                  </div>
+                `;
+              }).join("")}
             </div>
-          ` : ''}
+            ${(wallet.redemptions || []).length > 0 ? `
+              <div class="pt-3 border-t border-slate-100 space-y-2">
+                <p class="text-xs font-extrabold uppercase text-slate-500">My Redeemed Rewards</p>
+                <div class="grid sm:grid-cols-2 gap-2">
+                  ${wallet.redemptions.map(red => `
+                    <div class="p-3 rounded-xl bg-slate-50 border flex items-center justify-between text-xs">
+                      <span><strong>${red.title}</strong> (${red.cost} pts • ${red.date})</span>
+                      <span class="font-extrabold px-2 py-0.5 rounded-full ${red.fulfilled ? 'bg-emerald-100 text-emerald-800' : 'bg-amberwarm-100 text-amberwarm-600'}">${red.fulfilled ? '✓ Applied by Parent' : '⏳ Pending Parent'}</span>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            ` : ''}
+          </div>
         </div>
       `;
     }
@@ -2374,8 +2801,162 @@
     }
 
     function renderTabReadingLog(student) {
-      const books = (appState.readingLogs || []).filter(r => r.studentId === student.id);
-      return `<div class="grid lg:grid-cols-3 gap-6"><form onsubmit="addReadingLogEntry(event)" class="bg-white rounded-3xl p-6 space-y-3 h-fit"><h4 class="font-display font-extrabold">+ Log Finished Book (${books.length}/${appState.settings.readingGoalBooks || 20})</h4><input id="read_title" required placeholder="Book Title" class="w-full px-3 py-2 rounded-xl border text-xs" /><input id="read_author" required placeholder="Author" class="w-full px-3 py-2 rounded-xl border text-xs" /><div class="grid grid-cols-2 gap-2"><input type="number" id="read_pages" placeholder="Pages" class="px-3 py-2 rounded-xl border text-xs" /><input type="date" id="read_date" value="${new Date().toISOString().slice(0,10)}" class="px-3 py-2 rounded-xl border text-xs" /></div><select id="read_rating" class="w-full px-3 py-2 rounded-xl border text-xs"><option value="5">★★★★★ (5/5)</option><option value="4">★★★★☆ (4/5)</option><option value="3">★★★☆☆ (3/5)</option></select><textarea id="read_reflection" required rows="3" placeholder="Reflection..." class="w-full px-3 py-2 rounded-xl border text-xs"></textarea><button type="submit" class="w-full py-2.5 rounded-xl bg-sage-500 text-white text-xs font-bold">Add Book</button></form><div class="lg:col-span-2 space-y-3">${books.map(b => `<div class="bg-white rounded-3xl p-5"><h4 class="font-bold font-serif">${b.title} <span class="text-xs font-sans font-normal text-slate-500">by ${b.author}</span></h4><p class="text-sm text-slate-700 mt-2 bg-slate-50 p-3 rounded-xl">"${b.reflection}"</p></div>`).join("")}</div></div>`;
+      const logs = (appState.readingLogs || []).filter(r => r.studentId === student.id);
+      const finishedCount = logs.filter(r => r.finishedBook || (!("finishedBook" in r) && r.rating)).length;
+      const totalPages = logs.reduce((sum, r) => sum + (Number(r.pages) || 0), 0);
+      const lastBook = logs[0] || null;
+      const canCreateQuiz = Boolean(parentUnlockedSession && !isObserverMode);
+
+      return `
+        <div class="grid lg:grid-cols-3 gap-6 items-start">
+          <form onsubmit="addReadingLogEntry(event)" class="bg-white rounded-3xl p-6 space-y-3.5 h-fit shadow-sm">
+            <div>
+              <span class="text-[11px] font-extrabold uppercase text-tealhub-600">Daily Reading Check-In</span>
+              <h4 class="font-display font-extrabold text-lg text-ink">+ Log Last Night’s Reading</h4>
+              <p class="text-xs text-slate-500">Books Finished: <strong>${finishedCount} / ${appState.settings.readingGoalBooks || 20}</strong> • Total Pages: <strong>${totalPages}</strong></p>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Book Title</label>
+              <input id="read_title" required value="${lastBook && !lastBook.finishedBook ? (lastBook.title || '').replace(/"/g, '&quot;') : ''}" placeholder="Book you read last night" class="w-full px-3 py-2 rounded-xl border text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Author</label>
+              <input id="read_author" required value="${lastBook && !lastBook.finishedBook ? (lastBook.author || '').replace(/"/g, '&quot;') : ''}" placeholder="Author name" class="w-full px-3 py-2 rounded-xl border text-xs" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Pages Read Last Night</label>
+                <input type="number" id="read_pages" min="1" required placeholder="e.g. 25" class="w-full px-3 py-2 rounded-xl border text-xs" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Log Date</label>
+                <input type="date" id="read_date" value="${getLocalTodayISO()}" class="w-full px-3 py-2 rounded-xl border text-xs" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Summary / Description of What You Read</label>
+              <textarea id="read_desc" required rows="2" placeholder="Briefly describe what happened in the chapters/pages you read..." class="w-full px-3 py-2 rounded-xl border text-xs"></textarea>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Personal Reflection</label>
+              <textarea id="read_reflection" required rows="2" placeholder="What did you think, predict, or connect with?" class="w-full px-3 py-2 rounded-xl border text-xs"></textarea>
+            </div>
+            <label class="flex items-center gap-2.5 p-3 rounded-2xl bg-amberwarm-50 border border-amberwarm-400/50 cursor-pointer text-xs font-extrabold text-ink">
+              <input type="checkbox" id="read_finished_book" class="w-4 h-4 accent-sage-500" />
+              <span>🎉 I finished this entire book! <span class="block font-normal text-[11px] text-slate-600">Check this when you complete the book to unlock a Book Quiz</span></span>
+            </label>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-500 hover:bg-sage-600 text-white text-xs font-extrabold">Save Daily Reading Log ✓</button>
+          </form>
+
+          <div class="lg:col-span-2 space-y-4">
+            <div class="flex items-center justify-between">
+              <h4 class="font-display font-extrabold text-ink">Daily Reading Entries (${logs.length})</h4>
+              ${canCreateQuiz ? `<span class="text-xs font-bold text-tealhub-600">👩‍🏫 Parent Mode: Click "+ Create Book Quiz" on any finished book</span>` : ''}
+            </div>
+            ${logs.map(b => {
+              const isFinished = Boolean(b.finishedBook || (!("finishedBook" in b) && b.rating));
+              const hasQuiz = Boolean(b.bookQuiz && Array.isArray(b.bookQuiz.questions) && b.bookQuiz.questions.length > 0);
+              const qRes = b.bookQuizResult;
+              const isBuildingThis = activeBookQuizBuilderId === b.id;
+
+              return `
+                <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border ${isFinished ? 'border-amberwarm-400/60' : 'border-white'} space-y-3">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">${b.dateFinished || ''}</span>
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-tealhub-500/10 text-tealhub-600">${b.pages || 0} pages read</span>
+                        ${isFinished ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amberwarm-100 text-amberwarm-600">🏆 Finished Book!</span>` : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-sage-50 text-sage-700">📖 In Progress</span>`}
+                      </div>
+                      <h4 class="font-bold font-serif text-lg text-ink">${b.title} <span class="text-xs font-sans font-normal text-slate-500">by ${b.author}</span></h4>
+                    </div>
+                    ${isFinished && canCreateQuiz ? `
+                      <button type="button" onclick="openBookQuizBuilder('${b.id}')" class="px-3.5 py-1.5 rounded-xl bg-tealhub-500 text-white text-xs font-extrabold">
+                        ${hasQuiz ? '✎ Edit Book Quiz' : '+ Create Book Quiz'}
+                      </button>
+                    ` : ''}
+                  </div>
+
+                  ${b.description ? `
+                    <div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-700">
+                      <span class="font-extrabold uppercase text-[10px] text-slate-400 block mb-0.5">What I Read</span>
+                      ${b.description}
+                    </div>
+                  ` : ''}
+
+                  <div class="p-3 rounded-xl bg-sage-50/60 text-xs sm:text-sm text-slate-700">
+                    <span class="font-extrabold uppercase text-[10px] text-sage-700 block mb-0.5">Reflection</span>
+                    "${b.reflection}"
+                  </div>
+
+                  ${isBuildingThis && canCreateQuiz ? `
+                    <form onsubmit="saveBookQuizForLog(event, '${b.id}')" class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                      <div class="flex justify-between items-center">
+                        <h5 class="font-display font-extrabold text-sm text-ink">📝 Create Book Quiz for "${b.title}"</h5>
+                        <button type="button" onclick="activeBookQuizBuilderId=null; render();" class="text-xs font-bold text-slate-500">✕ Cancel</button>
+                      </div>
+                      ${bookQuizDraftQuestions.map((q, qi) => `
+                        <div class="p-3 rounded-xl bg-white border space-y-2">
+                          <label class="block text-[11px] font-bold text-tealhub-600">Question ${qi + 1}</label>
+                          <input id="bqb_p_${qi}" required value="${(q.prompt || '').replace(/"/g, '&quot;')}" placeholder="Question prompt..." class="w-full px-3 py-1.5 rounded-lg border text-xs" />
+                          <div class="grid sm:grid-cols-2 gap-1.5">
+                            ${[0, 1, 2, 3].map(oi => `<input id="bqb_o_${qi}_${oi}" required value="${((q.options && q.options[oi]) || '').replace(/"/g, '&quot;')}" placeholder="Choice ${oi + 1}" class="px-2.5 py-1 rounded-lg border text-xs" />`).join("")}
+                          </div>
+                          <select id="bqb_c_${qi}" class="px-2.5 py-1 rounded-lg border text-xs">
+                            ${[0, 1, 2, 3].map(oi => `<option value="${oi}" ${Number(q.correctIndex) === oi ? 'selected' : ''}>Correct: Choice ${oi + 1}</option>`).join("")}
+                          </select>
+                        </div>
+                      `).join("")}
+                      <div class="flex justify-between">
+                        <button type="button" onclick="addBookQuizDraftQuestion()" class="px-3 py-1.5 rounded-xl bg-white border text-xs font-bold">+ Add Question</button>
+                        <button type="submit" class="px-5 py-2 rounded-xl bg-sage-500 text-white text-xs font-extrabold">Publish Book Quiz ✓</button>
+                      </div>
+                    </form>
+                  ` : ''}
+
+                  ${hasQuiz ? `
+                    <div class="p-4 rounded-2xl bg-tealhub-500/5 border border-tealhub-500/25 space-y-3">
+                      <div class="flex items-center justify-between">
+                        <span class="text-xs font-extrabold uppercase text-tealhub-600">📝 Book Completion Quiz (${b.bookQuiz.questions.length} Questions)</span>
+                        ${qRes ? `<span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">✓ Score: ${qRes.score}/${qRes.total} (${qRes.pct}%)</span>` : `<span class="text-[11px] font-bold text-amberwarm-600">Ready to Take</span>`}
+                      </div>
+                      ${qRes ? `
+                        <div class="space-y-2 text-xs">
+                          ${b.bookQuiz.questions.map((q, qi) => {
+                            const picked = qRes.chosen?.[qi];
+                            const right = picked === Number(q.correctIndex);
+                            return `<div class="p-2.5 rounded-xl bg-white border ${right ? 'border-emerald-200' : 'border-red-200'}">
+                              <p class="font-bold text-ink">${qi + 1}. ${q.prompt}</p>
+                              <p class="mt-1 ${right ? 'text-emerald-700' : 'text-red-600'} font-semibold">${right ? '✓' : '✗'} Your Answer: ${q.options[picked] || 'None'} ${!right ? `• Correct: ${q.options[q.correctIndex]}` : ''}</p>
+                            </div>`;
+                          }).join("")}
+                        </div>
+                      ` : `
+                        <form onsubmit="submitStudentBookQuiz(event, '${b.id}')" class="space-y-3">
+                          ${b.bookQuiz.questions.map((q, qi) => `
+                            <div class="p-3 rounded-xl bg-white border space-y-1.5">
+                              <p class="font-bold text-xs text-ink">${qi + 1}. ${q.prompt}</p>
+                              <div class="space-y-1">
+                                ${q.options.map((opt, oi) => `
+                                  <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-0.5">
+                                    <input type="radio" name="sbq_${b.id}_${qi}" value="${oi}" required />
+                                    <span>${opt}</span>
+                                  </label>
+                                `).join("")}
+                              </div>
+                            </div>
+                          `).join("")}
+                          <button type="submit" class="px-5 py-2 rounded-xl bg-tealhub-500 text-white text-xs font-extrabold">Submit Book Quiz ✓</button>
+                        </form>
+                      `}
+                    </div>
+                  ` : (isFinished && !canCreateQuiz ? `<p class="text-[11px] text-amberwarm-600 font-semibold">⏳ Book marked finished — your teacher can add a short Book Quiz here soon!</p>` : '')}
+                </div>
+              `;
+            }).join("") || '<div class="bg-white rounded-3xl p-8 text-center text-xs text-slate-500">No daily reading logged yet — log what you read last night on the left!</div>'}
+          </div>
+        </div>
+      `;
     }
 
     function renderTabActivities(student) {
@@ -2576,7 +3157,35 @@
             <div class="flex flex-wrap gap-2">
               ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
             </div>
-            ${studentProfileSubTab === "overview" ? renderSubjectProgressReportCards(stu, metrics, true) : ''}
+            ${studentProfileSubTab === "overview" ? (() => {
+  const w = getStudentRewardWallet(stu.id);
+  const reds = w.redemptions || [];
+  const rewardBanner = `
+    <div class="mb-5 bg-white rounded-3xl p-5 shadow-sm border border-amberwarm-400/50 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="text-[11px] font-extrabold uppercase text-amberwarm-600">Learning Games &amp; Rewards Wallet</span>
+          <h4 class="font-display font-extrabold text-base text-ink">${stu.name}’s Reward Points: ${w.points || 0} pts available (${w.lifetimeEarned || 0} lifetime)</h4>
+        </div>
+        <span class="text-xs font-bold text-slate-500">Today’s Game Questions: ${getTodayGamesUsedCount(stu.id)} / ${getDailyGameLimit()}</span>
+      </div>
+      ${reds.length ? `
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <p class="text-[11px] font-extrabold uppercase text-slate-500">Redeemed Rewards (${reds.length})</p>
+          ${reds.map(r => `
+            <div class="p-2.5 rounded-xl bg-slate-50 border flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span><strong>${r.title}</strong> (${r.cost} pts • Redeemed ${r.date})</span>
+              <button type="button" onclick="toggleRedemptionFulfilled('${stu.id}', '${r.id}')" class="px-3 py-1 rounded-lg font-extrabold ${r.fulfilled ? 'bg-emerald-100 text-emerald-800' : 'bg-amberwarm-400 text-ink'}">
+                ${r.fulfilled ? '✓ Applied / Fulfilled' : 'Mark Applied ✓'}
+              </button>
+            </div>
+          `).join("")}
+        </div>
+      ` : '<p class="text-xs text-slate-400 italic">No rewards redeemed yet.</p>'}
+    </div>
+  `;
+  return rewardBanner + renderSubjectProgressReportCards(stu, metrics, true);
+})() : ''}
             ${studentProfileSubTab === "submissions" ? `<div class="space-y-2">${metrics.myAssignments.map(a => { const sk = getSubKey(stu.id, a.id), sub = subs[sk]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${a.subject} • ${a.type}</span><p class="font-bold text-sm">${a.title}</p></div><div class="flex gap-2">${sub ? `<button type="button" onclick="openSubmissionReview('${sk}')" class="px-3 py-1 rounded border text-xs font-bold">View Submission</button>` : '<span class="text-xs text-slate-400">Not Started</span>'}</div></div>`; }).join("")}</div>` : ''}
             ${studentProfileSubTab === "lessons" ? `<div class="space-y-2">${metrics.myLessons.map(l => { const done = l.completedBy?.[stu.id]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${l.subject}</span><p class="font-bold text-sm">${l.title}</p></div><span class="text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-400'}">${done ? '✓ Completed' : 'Pending'}</span></div>`; }).join("")}</div>` : ''}
             ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
@@ -2977,7 +3586,7 @@
                 </div>
               </div>
 
-              <form onsubmit="saveGeneralSettings(event)" class="lg:col-span-4 bg-slate-50 p-6 rounded-2xl border space-y-4 h-fit"><h3 class="text-lg font-display font-extrabold">Teacher PIN &amp; School Year</h3><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Teacher Admin PIN</label><input id="set_parent_pin" value="${appState.settings.parentPin}" maxlength="8" class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-mono font-bold"/></div><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Academic Year</label><input id="set_school_year" value="${appState.settings.schoolYear}" class="w-full px-3 py-2 rounded-xl border text-sm bg-white"/></div><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Reading Goal</label><input type="number" id="set_reading_goal" value="${appState.settings.readingGoalBooks||20}" class="w-full px-3 py-2 rounded-xl border text-sm bg-white"/></div><button type="submit" class="w-full py-2.5 rounded-xl bg-sage-500 text-white font-bold text-sm">Save Settings</button></form>
+              <form onsubmit="saveGeneralSettings(event)" class="lg:col-span-4 bg-slate-50 p-6 rounded-2xl border space-y-4 h-fit"><h3 class="text-lg font-display font-extrabold">Teacher PIN &amp; School Year</h3><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Teacher Admin PIN</label><input id="set_parent_pin" value="${appState.settings.parentPin}" maxlength="8" class="w-full px-3 py-2 rounded-xl border text-sm bg-white font-mono font-bold"/></div><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Academic Year</label><input id="set_school_year" value="${appState.settings.schoolYear}" class="w-full px-3 py-2 rounded-xl border text-sm bg-white"/></div><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Reading Goal</label><input type="number" id="set_reading_goal" value="${appState.settings.readingGoalBooks||20}" class="w-full px-3 py-2 rounded-xl border text-sm bg-white"/></div><div><label class="block text-xs font-bold uppercase text-slate-500 mb-1">Daily Game Question Limit</label><input type="number" id="set_daily_game_limit" min="1" value="${getDailyGameLimit()}" class="w-full px-3 py-2 rounded-xl border text-sm bg-white"/></div><div class="pt-2 border-t border-slate-200 space-y-2.5"><p class="text-xs font-extrabold uppercase text-amberwarm-600">🎁 Reward Redemption Point Costs</p>${getActiveRewardCatalog().map(r => `<div class="p-2.5 rounded-xl bg-white border space-y-1.5"><div class="flex items-center justify-between gap-2"><span class="text-xs font-bold text-ink">${r.icon} Reward</span><div class="flex items-center gap-1 text-xs"><input type="number" min="1" id="rew_cost_${r.id}" value="${r.cost}" class="w-20 px-2 py-1 rounded border font-mono font-bold text-right"/><span class="text-slate-500">pts</span></div></div><input type="text" id="rew_title_${r.id}" value="${r.title.replace(/"/g, '&quot;')}" class="w-full px-2.5 py-1 rounded border text-xs"/></div>`).join("")}</div><button type="submit" class="w-full py-2.5 rounded-xl bg-sage-500 text-white font-bold text-sm">Save Settings</button></form>
             </div>` : ''}
         </div>`;
     }
