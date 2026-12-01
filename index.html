@@ -590,16 +590,15 @@
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
-      // Pattern 1: ~~wrong text~~ -> right text (or => / : / |)
-      safe = safe.replace(/~~([^~]+?)~~\s*(?:-&gt;|=&gt;|→|⇒)\s*([^
-]+)/g, (_, wrong, right) => {
+      // Pattern 1: ~~wrong text~~ -> right text (or => / -> / =>)
+      safe = safe.replace(/~~([^~]+?)~~\s*(?:-&gt;|=&gt;|→|⇒)\s*([^\r\n]+)/g, (_, wrong, right) => {
         return `<span class="inline-flex flex-wrap items-baseline gap-1.5 align-baseline my-0.5"><del class="line-through text-slate-500 decoration-red-500 decoration-2 bg-slate-100 px-1 rounded">${wrong.trim()}</del><span class="text-red-600 font-extrabold bg-red-50 border border-red-200 px-1.5 py-0.5 rounded">↑ ${right.trim()}</span></span>`;
       });
       // Pattern 2: standalone ~~wrong text~~
       safe = safe.replace(/~~([^~]+?)~~/g, (_, wrong) => {
         return `<del class="line-through text-red-600 decoration-red-600 decoration-2 bg-red-50 px-1 rounded">${wrong.trim()}</del>`;
       });
-      return safe.replace(/\n/g, "<br>");
+      return safe.replace(/\r?\n/g, "<br>");
     }
 
     window.insertStrikeCorrectionTemplate = (qId) => {
