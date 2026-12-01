@@ -924,8 +924,8 @@
     // =========================================================================
     // STUDENT EDUCATIONAL GAMES ARCADE (MATH, VOCAB/ELA & SCIENCE)
     // =========================================================================
-    const getDailyGameLimit() = 15;
-    function getDailyGameLimit() { return Math.max(1, Number(appState?.settings?.dailyGameLimit) || getDailyGameLimit()); } // Max questions per day across Learning Games
+    const DEFAULT_DAILY_GAME_LIMIT = 15;
+    function getDailyGameLimit() { return Math.max(1, Number(appState?.settings?.dailyGameLimit) || DEFAULT_DAILY_GAME_LIMIT); } // Max questions per day across Learning Games
 
     const REWARD_CATALOG = [
       { id: "rew_ec5", cost: 100, title: "+5 Points Extra Credit", desc: "Redeem 100 pts for +5 bonus extra credit points on an assignment of your choice.", icon: "⭐" },
