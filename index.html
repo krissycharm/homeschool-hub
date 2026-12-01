@@ -308,7 +308,24 @@
         const remoteData = snapshot.val();
         hasInitialCloudSync = true;
         if (remoteData) {
+          const wasGradingKey = (currentRole !== "student" && activeReviewKey) ? activeReviewKey : null;
+          if (wasGradingKey) captureActiveGradingDraft();
+          const wasWorkingAsgId = (currentRole === "student" && activeAssignmentId) ? activeAssignmentId : null;
+          if (wasWorkingAsgId) captureActiveStudentWorkDraft();
+          const localActiveSubKey = wasWorkingAsgId ? getSubKey(authenticatedStudentId, wasWorkingAsgId) : null;
+          const prevLocalActiveSub = localActiveSubKey ? (appState.submissions || {})[localActiveSubKey] : null;
+
           const normalizedStu = normalizeStudents(remoteData.settings?.students);
+          const mergedSubmissions = { ...(remoteData.submissions || {}) };
+          if (
+            localActiveSubKey &&
+            prevLocalActiveSub &&
+            prevLocalActiveSub.status === "in_progress" &&
+            (!mergedSubmissions[localActiveSubKey] || mergedSubmissions[localActiveSubKey].status === "in_progress")
+          ) {
+            mergedSubmissions[localActiveSubKey] = prevLocalActiveSub;
+          }
+
           appState = {
             settings: {
               ...DEFAULT_STATE.settings, ...(remoteData.settings || {}),
@@ -319,12 +336,32 @@
             },
             schedule: remoteData.schedule || [], resources: remoteData.resources || [],
             lessons: remoteData.lessons || [], assignments: remoteData.assignments || [],
-            submissions: remoteData.submissions || {}, readingLogs: remoteData.readingLogs || [],
+            submissions: mergedSubmissions, readingLogs: remoteData.readingLogs || [],
             activityLogs: remoteData.activityLogs || [], portfolioShowcase: remoteData.portfolioShowcase || []
           };
           if (currentGoogleUser) resolveUserAccess(currentGoogleUser);
           try { localStorage.setItem("sunshine_homeschool_state_v5", JSON.stringify(appState)); } catch (e) {}
           updateHeaderChrome(); render();
+          if (wasWorkingAsgId && currentRole === "student" && activeAssignmentId === wasWorkingAsgId) {
+            const curAsg = (appState.assignments || []).find(a => a.id === wasWorkingAsgId);
+            if (curAsg) {
+              setTimeout(() => applyActiveStudentWorkDraftToDom(curAsg), 0);
+            }
+          }
+          if (wasGradingKey && activeReviewKey === wasGradingKey) {
+            const curSub = (appState.submissions || {})[wasGradingKey];
+            const curAsg = curSub ? (appState.assignments || []).find(a => a.id === curSub.assignmentId) : null;
+            if (curSub && curAsg) {
+              setTimeout(() => applyActiveGradingDraftToDom(wasGradingKey, curAsg), 0);
+              const toastEl = document.getElementById("cloud-save-toast");
+              if (toastEl) {
+                toastEl.textContent = "🔔 New cloud update arrived — your grading edits were preserved!";
+                toastEl.style.opacity = "1";
+                clearTimeout(toastEl._timer);
+                toastEl._timer = setTimeout(() => { toastEl.style.opacity = "0"; }, 4000);
+              }
+            }
+          }
         } else {
           set(dbRef, appState);
         }
@@ -585,6 +622,97 @@
     }
 
     
+    
+    
+    let activeStudentWorkDraft = null; // { assignmentId, studentId, answers, projectLink, uploadedFile }
+
+    function captureActiveStudentWorkDraft() {
+      if (currentRole !== "student" || !activeAssignmentId) return;
+      const asg = (appState.assignments || []).find(a => a.id === activeAssignmentId);
+      if (!asg) return;
+      const sub = (appState.submissions || {})[getSubKey(authenticatedStudentId, activeAssignmentId)];
+      const isSub = sub && ["graded", "needs_review"].includes(sub.status);
+      if (isSub) return;
+
+      const answers = collectCurrentAnswers(asg);
+      const linkEl = document.getElementById("asg_project_link_input");
+      activeStudentWorkDraft = {
+        assignmentId: activeAssignmentId,
+        studentId: authenticatedStudentId,
+        answers,
+        projectLink: linkEl ? linkEl.value : (sub?.projectLink || ""),
+        uploadedFile: pendingUploadedWorkFile ? { ...pendingUploadedWorkFile } : null
+      };
+    }
+
+    function applyActiveStudentWorkDraftToDom(asg) {
+      if (!activeStudentWorkDraft || activeStudentWorkDraft.assignmentId !== asg.id) return;
+      const draft = activeStudentWorkDraft;
+      asg.questions.forEach(q => {
+        const val = draft.answers?.[q.id];
+        if (val === undefined) return;
+        if (q.type === "mcq" || q.type === "tf") {
+          const radio = document.querySelector(`input[name="ans_${q.id}"][value="${String(val).replace(/"/g, '\\"')}"]`);
+          if (radio) radio.checked = true;
+        } else if (q.type === "graph") {
+          studentGraphDrafts[q.id] = parseGraphPoints(val);
+        } else {
+          const el = document.getElementById(`ans_${q.id}`);
+          if (el) el.value = val;
+        }
+      });
+      const linkEl = document.getElementById("asg_project_link_input");
+      if (linkEl && draft.projectLink !== undefined) linkEl.value = draft.projectLink;
+      if (draft.uploadedFile) {
+        pendingUploadedWorkFile = { ...draft.uploadedFile };
+        const badge = document.getElementById("uploaded-file-badge");
+        if (badge) {
+          badge.className = "text-xs font-bold text-sage-700";
+          badge.textContent = `✓ Attached: ${draft.uploadedFile.name}`;
+        }
+      }
+    }
+
+    let activeGradingDrafts = {}; // { [subKey]: { scores: {}, edits: {}, feedback: {}, overallFeedback: "" } }
+
+    function captureActiveGradingDraft() {
+      if (!activeReviewKey) return;
+      const sub = (appState.submissions || {})[activeReviewKey];
+      const asg = sub ? (appState.assignments || []).find(a => a.id === sub.assignmentId) : null;
+      if (!sub || !asg) return;
+      const scores = {}, edits = {}, feedback = {};
+      asg.questions.forEach(q => {
+        const sEl = document.getElementById(`grade_q_${q.id}`);
+        const eEl = document.getElementById(`grade_q_edit_${q.id}`);
+        const fEl = document.getElementById(`grade_q_fb_${q.id}`);
+        if (sEl) scores[q.id] = sEl.value;
+        if (eEl) edits[q.id] = eEl.value;
+        if (fEl) feedback[q.id] = fEl.value;
+      });
+      const ovEl = document.getElementById("grade_parent_feedback");
+      activeGradingDrafts[activeReviewKey] = {
+        scores,
+        edits,
+        feedback,
+        overallFeedback: ovEl ? ovEl.value : ""
+      };
+    }
+
+    function applyActiveGradingDraftToDom(subKey, asg) {
+      const draft = activeGradingDrafts[subKey];
+      if (!draft || !asg) return;
+      asg.questions.forEach(q => {
+        const sEl = document.getElementById(`grade_q_${q.id}`);
+        const eEl = document.getElementById(`grade_q_edit_${q.id}`);
+        const fEl = document.getElementById(`grade_q_fb_${q.id}`);
+        if (sEl && draft.scores?.[q.id] !== undefined) sEl.value = draft.scores[q.id];
+        if (eEl && draft.edits?.[q.id] !== undefined) eEl.value = draft.edits[q.id];
+        if (fEl && draft.feedback?.[q.id] !== undefined) fEl.value = draft.feedback[q.id];
+      });
+      const ovEl = document.getElementById("grade_parent_feedback");
+      if (ovEl && draft.overallFeedback !== undefined) ovEl.value = draft.overallFeedback;
+    }
+
     function formatTeacherInlineEdits(raw) {
       if (!raw) return "";
       let safe = String(raw)
@@ -931,10 +1059,10 @@
 
     // Window-bound Navigation, Filters & Bulk Actions
     window.selectStudentSubject = (subj) => { activeCourseSubject = subj; render(); };
-    window.closeStudentDetailView = () => { exitStrictSessionCleanup(); pendingUploadedWorkFile = null; activeLessonId = null; activeAssignmentId = null; printableRecord = null; render(); };
+    window.closeStudentDetailView = () => { exitStrictSessionCleanup(); pendingUploadedWorkFile = null; activeStudentWorkDraft = null; activeLessonId = null; activeAssignmentId = null; printableRecord = null; render(); };
     window.setParentStudentFilter = (stuId) => { parentStudentFilter = stuId; render(); };
     window.openSubmissionReview = (subKey) => { activeReviewKey = subKey; render(); };
-    window.closeSubmissionReview = () => { activeReviewKey = null; render(); };
+    window.closeSubmissionReview = () => { if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null; render(); };
     window.selectInspectedStudent = (stuId) => { inspectedStudentId = stuId; render(); };
     window.setStudentProfileSubTab = (subTab) => { studentProfileSubTab = subTab; render(); };
     window.updateStudentSearch = (val) => { studentSearchQuery = val; render(); const inp = document.getElementById("stu-search-box"); if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); } };
@@ -1029,7 +1157,7 @@
         closeParentPinModal(); exitStrictSessionCleanup(); parentUnlockedSession = true; currentRole = "parent"; activeLessonId = null; activeAssignmentId = null; printableRecord = null; updateRoleButtons(); render();
       } else document.getElementById("parent-login-error").classList.remove("hidden");
     };
-    window.switchToStudentView = () => { if (isObserverMode) return; exitStrictSessionCleanup(); currentRole = "student"; if (parentUnlockedSession) authenticatedStudentId = SANDBOX_STUDENT_ID; activeLessonId = null; activeAssignmentId = null; activeReviewKey = null; printableRecord = null; updateRoleButtons(); render(); };
+    window.switchToStudentView = () => { if (isObserverMode) return; exitStrictSessionCleanup(); currentRole = "student"; if (parentUnlockedSession) authenticatedStudentId = SANDBOX_STUDENT_ID; activeLessonId = null; activeAssignmentId = null; if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null; printableRecord = null; updateRoleButtons(); render(); };
     window.previewItemInStudentView = (kind, id, subj) => {
       if (isObserverMode) return;
       exitStrictSessionCleanup(); currentRole = "student"; if (parentUnlockedSession) authenticatedStudentId = SANDBOX_STUDENT_ID;
@@ -1057,7 +1185,7 @@
     window.setStudentTab = (tab) => { exitStrictSessionCleanup(); studentTab = tab; activeLessonId = null; activeAssignmentId = null; printableRecord = null; render(); };
     window.setAssignmentFilterTab = (tab) => { assignmentFilterTab = tab; render(); };
     window.render = render;
-    window.setParentTab = (tab) => { parentTab = tab; parentSubjectEditorMode = null; selectedBulkItemKeys.clear(); editingLessonId = null; editingAssignmentId = null; editingScheduleId = null; activeReviewKey = null; printableRecord = null; render(); };
+    window.setParentTab = (tab) => { parentTab = tab; parentSubjectEditorMode = null; selectedBulkItemKeys.clear(); editingLessonId = null; editingAssignmentId = null; editingScheduleId = null; if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null; printableRecord = null; render(); };
     window.selectParentSubjectTab = (subj) => { parentSubjectTab = subj; parentSubjectEditorMode = null; selectedBulkItemKeys.clear(); editingLessonId = null; editingAssignmentId = null; render(); };
     window.openNewLessonInSubject = (subj) => { parentTab = "subjects-hub"; parentSubjectTab = subj || parentSubjectTab; parentSubjectEditorMode = "lesson"; editingLessonId = null; render(); };
     window.openNewAssignmentInSubject = (subj) => { parentTab = "subjects-hub"; parentSubjectTab = subj || parentSubjectTab; parentSubjectEditorMode = "assignment"; editingAssignmentId = null; builderQuestions = [{ id: "bq_" + Date.now(), type: "mcq", prompt: "", points: 10, options: ["", "", "", ""], correctAnswer: "0" }]; render(); };
@@ -1215,6 +1343,7 @@
         submittedAt: new Date().toISOString()
       };
       pendingUploadedWorkFile = null;
+      activeStudentWorkDraft = null;
       exitStrictSessionCleanup(); saveState("Assignment submitted!");
     };
     window.addReadingLogEntry = (e) => { e.preventDefault(); appState.readingLogs.unshift({ id: "read_" + Date.now(), studentId: authenticatedStudentId, title: document.getElementById("read_title").value.trim(), author: document.getElementById("read_author").value.trim(), pages: Number(document.getElementById("read_pages").value) || 0, dateFinished: document.getElementById("read_date").value, rating: Number(document.getElementById("read_rating").value) || 5, reflection: document.getElementById("read_reflection").value.trim() }); saveState("Book logged!"); };
@@ -1342,7 +1471,7 @@
       sub.status = "in_progress";
       sub.reopenedForRedo = true;
       sub.reopenedAt = new Date().toISOString();
-      activeReviewKey = null;
+      if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null;
       saveState(isCompleteRedo ? "Reopened for complete redo!" : "Reopened for corrections (work & feedback preserved)!");
     };
     window.resetLessonCompletion = (lessonId, stuId) => { if (isObserverMode) return; const l = appState.lessons.find(x => x.id === lessonId); if (l?.completedBy) delete l.completedBy[stuId]; if (l?.checkPassedBy) delete l.checkPassedBy[stuId]; saveState("Lesson reopened!"); };
@@ -1397,12 +1526,12 @@
         sub.status = "in_progress";
         sub.reopenedForRedo = true;
         sub.reopenedAt = new Date().toISOString();
-        activeReviewKey = null;
+        if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null;
         saveState("Feedback saved & assignment reopened for student revision!");
       } else {
         sub.status = "graded";
         sub.reopenedForRedo = false;
-        activeReviewKey = null;
+        if (activeReviewKey) delete activeGradingDrafts[activeReviewKey]; activeReviewKey = null;
         saveState("Grade & per-question feedback saved!");
       }
     };
