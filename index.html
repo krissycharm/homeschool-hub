@@ -2800,6 +2800,101 @@
         </div>`;
     }
 
+    
+    function renderParentStudentReadingLogPanel(stu) {
+      const logs = (appState.readingLogs || []).filter(r => r.studentId === stu.id);
+      const finishedCount = logs.filter(r => r.finishedBook || (!("finishedBook" in r) && r.rating)).length;
+      const totalPages = logs.reduce((sum, r) => sum + (Number(r.pages) || 0), 0);
+      const canCreateQuiz = Boolean(!isObserverMode);
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-extrabold uppercase text-tealhub-600">Daily Reading &amp; Book Quizzes</span>
+              <h4 class="font-display font-extrabold text-lg text-ink">${stu.name}’s Reading Log</h4>
+              <p class="text-xs text-slate-500">Books Finished: <strong>${finishedCount} / ${appState.settings.readingGoalBooks || 20}</strong> • Total Pages Read: <strong>${totalPages}</strong> • Total Log Entries: <strong>${logs.length}</strong></p>
+            </div>
+          </div>
+
+          ${logs.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-xs text-slate-500 border">No reading log entries recorded yet for ${stu.name}.</div>` : ''}
+
+          ${logs.map(b => {
+            const isFinished = Boolean(b.finishedBook || (!("finishedBook" in b) && b.rating));
+            const hasQuiz = Boolean(b.bookQuiz && Array.isArray(b.bookQuiz.questions) && b.bookQuiz.questions.length > 0);
+            const qRes = b.bookQuizResult;
+            const isBuildingThis = activeBookQuizBuilderId === b.id;
+
+            return `
+              <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border ${isFinished ? 'border-amberwarm-400/60' : 'border-slate-200/80'} space-y-3">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                      <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">${b.dateFinished || ''}</span>
+                      <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-tealhub-500/10 text-tealhub-600">${b.pages || 0} pages read</span>
+                      ${isFinished ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amberwarm-100 text-amberwarm-600">🏆 Finished Book!</span>` : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-sage-50 text-sage-700">📖 In Progress</span>`}
+                    </div>
+                    <h5 class="font-bold font-serif text-lg text-ink">${b.title} <span class="text-xs font-sans font-normal text-slate-500">by ${b.author}</span></h5>
+                  </div>
+                  ${isFinished && canCreateQuiz ? `
+                    <button type="button" onclick="openBookQuizBuilder('${b.id}')" class="px-3.5 py-1.5 rounded-xl bg-tealhub-500 text-white text-xs font-extrabold">
+                      ${hasQuiz ? '✎ Edit Book Quiz' : '+ Create Book Quiz'}
+                    </button>
+                  ` : ''}
+                </div>
+
+                ${b.description ? `
+                  <div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-700">
+                    <span class="font-extrabold uppercase text-[10px] text-slate-400 block mb-0.5">What Was Read</span>
+                    ${b.description}
+                  </div>
+                ` : ''}
+
+                <div class="p-3 rounded-xl bg-sage-50/60 text-xs sm:text-sm text-slate-700">
+                  <span class="font-extrabold uppercase text-[10px] text-sage-700 block mb-0.5">Student Reflection</span>
+                  "${b.reflection}"
+                </div>
+
+                ${isBuildingThis && canCreateQuiz ? `
+                  <form onsubmit="saveBookQuizForLog(event, '${b.id}')" class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div class="flex justify-between items-center">
+                      <h6 class="font-display font-extrabold text-sm text-ink">📝 Create Book Quiz for "${b.title}"</h6>
+                      <button type="button" onclick="activeBookQuizBuilderId=null; render();" class="text-xs font-bold text-slate-500">✕ Cancel</button>
+                    </div>
+                    ${bookQuizDraftQuestions.map((q, qi) => `
+                      <div class="p-3 rounded-xl bg-white border space-y-2">
+                        <label class="block text-[11px] font-bold text-tealhub-600">Question ${qi + 1}</label>
+                        <input id="bqb_p_${qi}" required value="${(q.prompt || '').replace(/"/g, '&quot;')}" placeholder="Question prompt..." class="w-full px-3 py-1.5 rounded-lg border text-xs" />
+                        <div class="grid sm:grid-cols-2 gap-1.5">
+                          ${[0, 1, 2, 3].map(oi => `<input id="bqb_o_${qi}_${oi}" required value="${((q.options && q.options[oi]) || '').replace(/"/g, '&quot;')}" placeholder="Choice ${oi + 1}" class="px-2.5 py-1 rounded-lg border text-xs" />`).join("")}
+                        </div>
+                        <select id="bqb_c_${qi}" class="px-2.5 py-1 rounded-lg border text-xs">
+                          ${[0, 1, 2, 3].map(oi => `<option value="${oi}" ${Number(q.correctIndex) === oi ? 'selected' : ''}>Correct: Choice ${oi + 1}</option>`).join("")}
+                        </select>
+                      </div>
+                    `).join("")}
+                    <div class="flex justify-between">
+                      <button type="button" onclick="addBookQuizDraftQuestion()" class="px-3 py-1.5 rounded-xl bg-white border text-xs font-bold">+ Add Question</button>
+                      <button type="submit" class="px-5 py-2 rounded-xl bg-sage-500 text-white text-xs font-extrabold">Publish Book Quiz ✓</button>
+                    </div>
+                  </form>
+                ` : ''}
+
+                ${hasQuiz ? `
+                  <div class="p-4 rounded-2xl bg-tealhub-500/5 border border-tealhub-500/25 space-y-2 text-xs">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold uppercase text-tealhub-600">📝 Book Quiz (${b.bookQuiz.questions.length} Questions)</span>
+                      ${qRes ? `<span class="font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Student Score: ${qRes.score}/${qRes.total} (${qRes.pct}%)</span>` : `<span class="font-bold text-amberwarm-600">Assigned — Not Taken Yet</span>`}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
     function renderTabReadingLog(student) {
       const logs = (appState.readingLogs || []).filter(r => r.studentId === student.id);
       const finishedCount = logs.filter(r => r.finishedBook || (!("finishedBook" in r) && r.rating)).length;
@@ -3155,7 +3250,7 @@
               <button type="button" onclick="downloadOrganizedAnnualReviewZip('${stu.id}')" class="px-4 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-extrabold">📦 Download Annual Review Folder (.zip)</button>
             </div>
             <div class="flex flex-wrap gap-2">
-              ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
+              ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "reading-log", label: "📚 Reading Log" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
             </div>
             ${studentProfileSubTab === "overview" ? (() => {
   const w = getStudentRewardWallet(stu.id);
@@ -3188,6 +3283,7 @@
 })() : ''}
             ${studentProfileSubTab === "submissions" ? `<div class="space-y-2">${metrics.myAssignments.map(a => { const sk = getSubKey(stu.id, a.id), sub = subs[sk]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${a.subject} • ${a.type}</span><p class="font-bold text-sm">${a.title}</p></div><div class="flex gap-2">${sub ? `<button type="button" onclick="openSubmissionReview('${sk}')" class="px-3 py-1 rounded border text-xs font-bold">View Submission</button>` : '<span class="text-xs text-slate-400">Not Started</span>'}</div></div>`; }).join("")}</div>` : ''}
             ${studentProfileSubTab === "lessons" ? `<div class="space-y-2">${metrics.myLessons.map(l => { const done = l.completedBy?.[stu.id]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${l.subject}</span><p class="font-bold text-sm">${l.title}</p></div><span class="text-xs font-bold ${done ? 'text-emerald-700' : 'text-slate-400'}">${done ? '✓ Completed' : 'Pending'}</span></div>`; }).join("")}</div>` : ''}
+            ${studentProfileSubTab === "reading-log" ? renderParentStudentReadingLogPanel(stu) : ''}
             ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
           </div>`;
       }
@@ -3276,12 +3372,13 @@
                 <button type="button" onclick="downloadOrganizedAnnualReviewZip('${stu.id}')" class="px-4 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-extrabold">📦 Download Annual Review Folder (.zip)</button>
               </div>
               <div class="flex flex-wrap gap-2">
-                ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 All Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
+                ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 All Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "reading-log", label: "📚 Reading Log" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
               </div>
               ${studentProfileSubTab === "overview" ? renderSubjectProgressReportCards(stu, metrics, true) : ''}
               ${studentProfileSubTab === "submissions" ? `<div class="space-y-2">${metrics.myAssignments.map(a => { const sk = getSubKey(stu.id, a.id), sub = subs[sk]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${a.subject}</span><p class="font-bold text-sm">${a.title}</p>${sub?.violations?.length ? `<p class="text-xs text-red-600 font-bold">⚠ ${sub.violations.join("; ")}</p>` : ''}</div><div class="flex gap-2">${sub ? `<button type="button" onclick="reopenAssignmentSubmission('${sk}')" class="px-2.5 py-1 rounded border text-xs font-bold text-amberwarm-600">↺ Reopen</button><button type="button" onclick="openSubmissionReview('${sk}')" class="px-3 py-1 rounded border text-xs font-bold">Review</button>` : '<span class="text-xs text-slate-400">Not Started</span>'}</div></div>`; }).join("")}</div>` : ''}
               ${studentProfileSubTab === "lessons" ? `<div class="space-y-2">${metrics.myLessons.map(l => { const done = l.completedBy?.[stu.id]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${l.subject}</span><p class="font-bold text-sm">${l.title}</p></div><div>${done ? `<span class="text-xs font-bold text-emerald-700 mr-2">✓ Completed</span><button type="button" onclick="resetLessonCompletion('${l.id}','${stu.id}')" class="px-2.5 py-1 rounded border text-xs">↺ Reopen</button>` : '<span class="text-xs text-slate-400">Pending</span>'}</div></div>`; }).join("")}</div>` : ''}
-              ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
+              ${studentProfileSubTab === "reading-log" ? renderParentStudentReadingLogPanel(stu) : ''}
+            ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
             </div>`;
           })() : ''}
 
