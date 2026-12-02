@@ -180,6 +180,8 @@
     let bulkAssignTargetId = "ALL"; // Selected target in the bulk Assign To dropdown
     let parentSyllabusSubject = getAllConfiguredSubjects()[0] || "Pre-Algebra", parentStudentFilter = "All", studentSearchQuery = "";
     let scheduleManagerStudent = "ALL", scheduleManagerDay = "ALL";
+    let overviewStudentFilter = "ALL";
+    let announcementAudienceFilter = "ALL";
     let inspectedStudentId = appState.settings.students[0]?.id || "stu_1", studentProfileSubTab = "overview";
     let editingLessonId = null, editingAssignmentId = null, editingScheduleId = null;
     let activeLessonId = null, activeAssignmentId = null, activeReviewKey = null, printableRecord = null;
@@ -1830,7 +1832,20 @@
     };
     window.deleteScheduleBlock = (id) => { if (isObserverMode) return; appState.schedule = appState.schedule.filter(s => s.id !== id); saveState("Block removed!"); };
     window.saveGoogleCalendarEmbed = (e) => { e.preventDefault(); if (isObserverMode) return; let raw = document.getElementById("gcal_embed_input").value.trim(); const m = raw.match(/src=["']([^"']+)["']/); if (m) raw = m[1]; appState.settings.googleCalendarEmbedUrl = raw; saveState("Calendar saved!"); };
-    window.addAnnouncement = (e) => { e.preventDefault(); if (isObserverMode) return; appState.settings.announcements.unshift({ id: "ann_" + Date.now(), date: new Date().toISOString().slice(0,10), title: document.getElementById("ann_title").value.trim(), body: document.getElementById("ann_body").value.trim() }); saveState("Announcement posted!"); };
+    window.setOverviewStudentFilter = (stuId) => { overviewStudentFilter = stuId; render(); };
+    window.setAnnouncementAudienceFilter = (stuId) => { announcementAudienceFilter = stuId; render(); };
+    window.addAnnouncement = (e) => {
+      e.preventDefault(); if (isObserverMode) return;
+      const targetStu = document.getElementById("ann_student")?.value || "ALL";
+      appState.settings.announcements.unshift({
+        id: "ann_" + Date.now(),
+        date: getLocalTodayISO(),
+        targetStudentId: targetStu,
+        title: document.getElementById("ann_title").value.trim(),
+        body: document.getElementById("ann_body").value.trim()
+      });
+      saveState("Announcement posted!");
+    };
     window.deleteAnnouncement = (id) => { if (isObserverMode) return; appState.settings.announcements = appState.settings.announcements.filter(a => a.id !== id); saveState("Removed!"); };
     window.selectParentSyllabusTab = (subj) => { parentSyllabusSubject = subj; render(); };
     window.saveSubjectSyllabus = (e) => { e.preventDefault(); if (isObserverMode) return; const subj = parentSyllabusSubject; appState.settings.subjectDetails[subj] = { currentUnit: document.getElementById("syl_unit").value.trim(), syllabus: document.getElementById("syl_text").value.trim() }; saveState(`Saved ${subj} syllabus!`); };
@@ -2390,7 +2405,8 @@
       const activeSubjects = Array.from(new Set(getStudentSubjects(student)));
       const topThree = activeSubjects.slice(0, 3);
       const extraSubjects = activeSubjects.slice(3);
-      const anns = appState.settings.announcements || [];
+      const allAnns = appState.settings.announcements || [];
+      const anns = allAnns.filter(a => !a.targetStudentId || a.targetStudentId === "ALL" || a.targetStudentId === student.id || student.id === SANDBOX_STUDENT_ID);
 
       // Exclude Daily 4-Subject Check-Ins from subject cards since they have their own dedicated "Daily Check-In" card
       const getSubjectTasks = (s) => getChronologicalTimelineForSubject(s, metrics.myLessons, metrics.myAssignments)
@@ -3307,28 +3323,76 @@
             ${[{ id: "overview", label: "Overview" }, { id: "student-records", label: "Student Records" }, { id: "subjects-hub", label: "Subjects & Curriculum" }, { id: "schedule-hub", label: "Schedule & Syllabi" }, { id: "gradebook", label: "Gradebook", badge: pendingKeys.length }, { id: "students", label: "Students & Accounts" }].map(t => `<button type="button" onclick="setParentTab('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-display font-bold flex items-center gap-1.5 ${parentTab === t.id ? 'bg-tealhub-500 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}">${t.label}${t.badge ? `<span class="px-1.5 rounded-full bg-amberwarm-100 text-amberwarm-600 text-[11px] font-extrabold">${t.badge}</span>` : ''}</button>`).join("")}
           </div>
 
-          ${parentTab === "overview" ? `
-            ${(() => {
-              const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-              return `
-                <div class="mb-6 bg-slate-50 p-5 rounded-3xl border border-slate-200/80 space-y-4">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
+          ${parentTab === "overview" ? (() => {
+            const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+            const filteredChecklistStudents = realStudents.filter(s => overviewStudentFilter === "ALL" || s.id === overviewStudentFilter);
+            const reviewItems = Object.keys(subs)
+              .filter(k => subs[k]?.status === "needs_review")
+              .map(k => {
+                const sub = subs[k];
+                const asg = (appState.assignments || []).find(a => a.id === sub.assignmentId);
+                const stu = getStudentById(sub.studentId);
+                return asg ? { key: k, sub, asg, stu } : null;
+              })
+              .filter(x => x && (overviewStudentFilter === "ALL" || x.sub.studentId === overviewStudentFilter));
+
+            const visibleAnns = (appState.settings.announcements || []).filter(a => {
+              if (announcementAudienceFilter === "ALL") return true;
+              const t = a.targetStudentId || "ALL";
+              return t === announcementAudienceFilter || (announcementAudienceFilter !== "ALL" && t === "ALL");
+            });
+
+            return `
+              <div class="space-y-6">
+                <!-- STUDENT FILTER BAR FOR DAILY OVERVIEW -->
+                <div class="bg-slate-50 px-4 py-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] font-extrabold uppercase text-slate-500 mr-1">Viewing Student:</span>
+                    ${[{ id: "ALL", name: "All Students" }, ...realStudents].map(s => `
+                      <button type="button" onclick="setOverviewStudentFilter('${s.id}')"
+                        class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${overviewStudentFilter === s.id ? 'bg-tealhub-500 text-white shadow-sm' : 'bg-white border text-slate-600 hover:bg-slate-100'}">
+                        ${s.name}
+                      </button>
+                    `).join("")}
+                  </div>
+                  <span class="text-xs font-bold text-slate-500">${todayLabel}</span>
+                </div>
+
+                <!-- 1. THINGS TO REVIEW -->
+                <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-amberwarm-400/50 space-y-3">
+                  <div class="flex items-center justify-between">
                     <div>
-                      <span class="text-[11px] font-extrabold uppercase tracking-wider text-tealhub-600">Daily Progress Tracker</span>
-                      <h3 class="text-lg font-display font-extrabold text-ink">📋 Today’s Student Checklist — ${todayLabel}</h3>
+                      <span class="text-[11px] font-extrabold uppercase text-amberwarm-600">Action Needed</span>
+                      <h3 class="text-lg font-display font-extrabold text-ink">📝 Things to Review (${reviewItems.length})</h3>
                     </div>
                   </div>
-                  <div class="grid md:grid-cols-${Math.min(2, Math.max(1, realStudents.length))} gap-4">
-                    ${realStudents.map(stu => {
+                  ${reviewItems.length > 0 ? `
+                    <div class="space-y-2">
+                      ${reviewItems.map(({ key, sub, asg, stu }) => `
+                        <div class="p-3.5 rounded-2xl bg-amberwarm-50/60 border border-amberwarm-200 flex flex-wrap justify-between items-center gap-2">
+                          <div>
+                            <span class="text-xs font-extrabold text-tealhub-600">${stu?.name || 'Student'} • ${getEffectiveSubject(asg)} • ${asg.type}</span>
+                            <p class="font-bold text-sm text-ink">${asg.title}</p>
+                          </div>
+                          <button type="button" onclick="openSubmissionReview('${key}')" class="px-4 py-2 rounded-xl bg-terracotta-500 hover:bg-terracotta-600 text-white text-xs font-extrabold">Review →</button>
+                        </div>
+                      `).join("")}
+                    </div>
+                  ` : `<p class="text-xs text-slate-500 italic py-1">No submissions waiting for review right now.</p>`}
+                </div>
+
+                <!-- 2. TODAY'S CHECKLIST (FILTERED BY STUDENT) -->
+                <div class="bg-slate-50 p-5 rounded-3xl border border-slate-200/80 space-y-4">
+                  <h3 class="text-lg font-display font-extrabold text-ink">📋 Today’s Checklist</h3>
+                  <div class="grid md:grid-cols-${Math.min(2, Math.max(1, filteredChecklistStudents.length))} gap-4">
+                    ${filteredChecklistStudents.map(stu => {
                       const m = computeStudentMetrics(stu);
                       const items = getTodaysDailyChecklist(stu, m);
                       const doneCount = items.filter(x => x.done).length;
                       return `
                         <div class="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3">
                           <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-                            <div>
-                              <h4 class="font-display font-extrabold text-base text-ink">${stu.name} <span class="text-xs font-normal text-slate-500">(${stu.gradeLevel})</span></h4>
-                            </div>
+                            <h4 class="font-display font-extrabold text-base text-ink">${stu.name} <span class="text-xs font-normal text-slate-500">(${stu.gradeLevel})</span></h4>
                             <span class="text-xs font-extrabold px-2.5 py-1 rounded-full ${items.length > 0 && doneCount === items.length ? 'bg-emerald-100 text-emerald-800' : 'bg-tealhub-500/10 text-tealhub-600'}">${doneCount} / ${items.length} Completed</span>
                           </div>
                           <div class="space-y-2">
@@ -3357,14 +3421,60 @@
                     }).join("")}
                   </div>
                 </div>
-              `;
-            })()}
-            ${pendingKeys.length ? `<div class="mb-6 p-5 rounded-2xl bg-amberwarm-50 border border-amberwarm-100"><h3 class="font-bold text-amberwarm-600 text-xs uppercase mb-3">Awaiting Grading</h3><div class="space-y-2">${pendingKeys.map(k => { const sub = subs[k], asg = appState.assignments.find(a => a.id === sub.assignmentId), stu = getStudentById(sub.studentId); return asg ? `<div class="bg-white p-3.5 rounded-xl flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${stu?.name} • ${asg.subject}</span><p class="font-bold text-sm">${asg.title}</p></div><button type="button" onclick="openSubmissionReview('${k}')" class="px-4 py-2 rounded-xl bg-terracotta-500 text-white text-xs font-bold">Review →</button></div>` : ''; }).join("")}</div></div>` : ''}
-            <form onsubmit="addAnnouncement(event)" class="bg-slate-50 p-5 rounded-2xl border mb-6 grid sm:grid-cols-4 gap-3"><input id="ann_title" required placeholder="Announcement Headline" class="px-3 py-2 rounded-xl border text-xs bg-white"/><input id="ann_body" required placeholder="Message..." class="sm:col-span-2 px-3 py-2 rounded-xl border text-xs bg-white"/><button type="submit" class="px-4 py-2 rounded-xl bg-terracotta-500 text-white text-xs font-bold">Post Note</button></form>
-            <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">${allSubjects.map(s => `<div onclick="selectParentSubjectTab('${s}'); parentTab='subjects-hub'; render();" class="p-5 rounded-2xl border bg-slate-50 hover:bg-white cursor-pointer"><span class="text-xs font-bold text-tealhub-600">Course</span><h4 class="font-display font-extrabold text-ink mt-1">${s}</h4><p class="text-xs text-slate-500 mt-1">${(appState.lessons||[]).filter(l=>getEffectiveSubject(l)===s).length} Lessons • ${(appState.assignments||[]).filter(a=>getEffectiveSubject(a)===s).length} Assignments</p></div>`).join("")}</div>
-          ` : ''}
 
-          ${parentTab === "student-records" ? (() => {
+                <!-- 3. ANNOUNCEMENTS TO SELECTED STUDENT(S) -->
+                <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200/80 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span class="text-[11px] font-extrabold uppercase text-tealhub-600">Notes &amp; Reminders</span>
+                      <h3 class="text-lg font-display font-extrabold text-ink">📣 Announcements</h3>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      ${[{ id: "ALL", name: "All" }, ...realStudents].map(s => `
+                        <button type="button" onclick="setAnnouncementAudienceFilter('${s.id}')"
+                          class="px-2.5 py-1 rounded-full text-xs font-bold ${announcementAudienceFilter === s.id ? 'bg-ink text-white' : 'bg-slate-100 text-slate-600'}">
+                          ${s.name}
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+
+                  <form onsubmit="addAnnouncement(event)" class="bg-slate-50 p-4 rounded-2xl border grid sm:grid-cols-12 gap-2.5 items-center">
+                    <select id="ann_student" class="sm:col-span-3 px-3 py-2 rounded-xl border text-xs font-bold bg-white">
+                      <option value="ALL" ${overviewStudentFilter === 'ALL' ? 'selected' : ''}>To: All Students</option>
+                      ${realStudents.map(s => `<option value="${s.id}" ${overviewStudentFilter === s.id ? 'selected' : ''}>To: ${s.name}</option>`).join("")}
+                    </select>
+                    <input id="ann_title" required placeholder="Announcement Headline" class="sm:col-span-3 px-3 py-2 rounded-xl border text-xs bg-white" />
+                    <input id="ann_body" required placeholder="Message..." class="sm:col-span-4 px-3 py-2 rounded-xl border text-xs bg-white" />
+                    <button type="submit" class="sm:col-span-2 px-4 py-2 rounded-xl bg-terracotta-500 hover:bg-terracotta-600 text-white text-xs font-extrabold">Post Note</button>
+                  </form>
+
+                  <div class="space-y-2">
+                    ${visibleAnns.map(a => {
+                      const audLabel = (!a.targetStudentId || a.targetStudentId === "ALL")
+                        ? "All Students"
+                        : (getStudentById(a.targetStudentId)?.name || "Student");
+                      return `
+                        <div class="p-3.5 rounded-2xl bg-slate-50 border flex items-start justify-between gap-3 text-xs">
+                          <div>
+                            <div class="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span class="px-2 py-0.5 rounded bg-tealhub-500/15 text-tealhub-600 font-extrabold">To: ${audLabel}</span>
+                              <span class="text-slate-400 font-semibold">${a.date || ''}</span>
+                            </div>
+                            <p class="font-bold text-sm text-ink">${a.title}</p>
+                            <p class="text-slate-600 mt-0.5">${a.body}</p>
+                          </div>
+                          <button type="button" onclick="deleteAnnouncement('${a.id}')" class="text-red-500 hover:text-red-700 font-bold px-2 py-1 shrink-0" title="Delete announcement">✕</button>
+                        </div>
+                      `;
+                    }).join("") || '<p class="text-xs text-slate-400 italic">No announcements for this filter.</p>'}
+                  </div>
+                </div>
+              </div>
+            `;
+          })(),
+
+          parentTab === "student-records" ? (() => {
             const stu = getStudentById(inspectedStudentId), metrics = computeStudentMetrics(stu);
             return `<div class="space-y-6">
               <div class="bg-slate-50 p-5 rounded-2xl border flex flex-wrap justify-between items-center gap-3">
