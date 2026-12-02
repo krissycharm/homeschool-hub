@@ -3275,6 +3275,25 @@
         </div>`;
     }
 
+    
+    function renderParentStudentRecordsSection(stu, metrics, subs, allStudents) {
+      return `<div class="space-y-6">
+        <div class="bg-slate-50 p-5 rounded-2xl border flex flex-wrap justify-between items-center gap-3">
+          <div class="flex flex-wrap gap-2">${allStudents.map(s => `<button type="button" onclick="selectInspectedStudent('${s.id}')" class="px-4 py-2 rounded-xl text-xs font-extrabold ${inspectedStudentId === s.id ? 'bg-tealhub-500 text-white' : 'bg-white border'}">${s.name} (${s.gradeLevel})</button>`).join("")}</div>
+          <button type="button" onclick="downloadOrganizedAnnualReviewZip('${stu.id}')" class="px-4 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-extrabold">📦 Download Annual Review Folder (.zip)</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 All Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "reading-log", label: "📚 Reading Log" }, { id: "activities-hours", label: "⏱️ Activities & Hours" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
+        </div>
+        ${studentProfileSubTab === "overview" ? renderSubjectProgressReportCards(stu, metrics, true) : ''}
+        ${studentProfileSubTab === "submissions" ? `<div class="space-y-2">${metrics.myAssignments.map(a => { const sk = getSubKey(stu.id, a.id), sub = subs[sk]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${a.subject}</span><p class="font-bold text-sm">${a.title}</p>${sub?.violations?.length ? `<p class="text-xs text-red-600 font-bold">⚠ ${sub.violations.join("; ")}</p>` : ''}</div><div class="flex gap-2">${sub ? `<button type="button" onclick="reopenAssignmentSubmission('${sk}')" class="px-2.5 py-1 rounded border text-xs font-bold text-amberwarm-600">↺ Reopen</button><button type="button" onclick="openSubmissionReview('${sk}')" class="px-3 py-1 rounded border text-xs font-bold">Review</button>` : '<span class="text-xs text-slate-400">Not Started</span>'}</div></div>`; }).join("")}</div>` : ''}
+        ${studentProfileSubTab === "lessons" ? `<div class="space-y-2">${metrics.myLessons.map(l => { const done = l.completedBy?.[stu.id]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${l.subject}</span><p class="font-bold text-sm">${l.title}</p></div><div>${done ? `<span class="text-xs font-bold text-emerald-700 mr-2">✓ Completed</span><button type="button" onclick="resetLessonCompletion('${l.id}','${stu.id}')" class="px-2.5 py-1 rounded border text-xs">↺ Reopen</button>` : '<span class="text-xs text-slate-400">Pending</span>'}</div></div>`; }).join("")}</div>` : ''}
+        ${studentProfileSubTab === "reading-log" ? renderParentStudentReadingLogPanel(stu) : ''}
+        ${studentProfileSubTab === "activities-hours" ? renderParentStudentActivitiesPanel(stu) : ''}
+        ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
+      </div>`;
+    }
+
     function renderParentDashboard() {
       const subs = appState.submissions || {}, pendingKeys = Object.keys(subs).filter(k => subs[k]?.status === "needs_review");
       const realStudents = appState.settings.students || [], allStudents = getAllStudentsIncludingSandbox(), allSubjects = getAllConfiguredSubjects();
@@ -3523,26 +3542,9 @@
                 </div>
               </div>
             `;
-          })(),
-
-          parentTab === "student-records" ? (() => {
-            const stu = getStudentById(inspectedStudentId), metrics = computeStudentMetrics(stu);
-            return `<div class="space-y-6">
-              <div class="bg-slate-50 p-5 rounded-2xl border flex flex-wrap justify-between items-center gap-3">
-                <div class="flex flex-wrap gap-2">${allStudents.map(s => `<button type="button" onclick="selectInspectedStudent('${s.id}')" class="px-4 py-2 rounded-xl text-xs font-extrabold ${inspectedStudentId === s.id ? 'bg-tealhub-500 text-white' : 'bg-white border'}">${s.name} (${s.gradeLevel})</button>`).join("")}</div>
-                <button type="button" onclick="downloadOrganizedAnnualReviewZip('${stu.id}')" class="px-4 py-2.5 rounded-xl bg-sage-500 text-white text-xs font-extrabold">📦 Download Annual Review Folder (.zip)</button>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                ${[{ id: "overview", label: "📊 Subject Progress Report" }, { id: "submissions", label: "📝 All Assignments" }, { id: "lessons", label: "📖 Lessons" }, { id: "reading-log", label: "📚 Reading Log" }, { id: "activities-hours", label: "⏱️ Activities & Hours" }, { id: "annual-export", label: "🗂️ Class Exports" }].map(st => `<button type="button" onclick="setStudentProfileSubTab('${st.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${studentProfileSubTab === st.id ? 'bg-ink text-white' : 'bg-slate-100'}">${st.label}</button>`).join("")}
-              </div>
-              ${studentProfileSubTab === "overview" ? renderSubjectProgressReportCards(stu, metrics, true) : ''}
-              ${studentProfileSubTab === "submissions" ? `<div class="space-y-2">${metrics.myAssignments.map(a => { const sk = getSubKey(stu.id, a.id), sub = subs[sk]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${a.subject}</span><p class="font-bold text-sm">${a.title}</p>${sub?.violations?.length ? `<p class="text-xs text-red-600 font-bold">⚠ ${sub.violations.join("; ")}</p>` : ''}</div><div class="flex gap-2">${sub ? `<button type="button" onclick="reopenAssignmentSubmission('${sk}')" class="px-2.5 py-1 rounded border text-xs font-bold text-amberwarm-600">↺ Reopen</button><button type="button" onclick="openSubmissionReview('${sk}')" class="px-3 py-1 rounded border text-xs font-bold">Review</button>` : '<span class="text-xs text-slate-400">Not Started</span>'}</div></div>`; }).join("")}</div>` : ''}
-              ${studentProfileSubTab === "lessons" ? `<div class="space-y-2">${metrics.myLessons.map(l => { const done = l.completedBy?.[stu.id]; return `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><div><span class="text-xs font-bold text-tealhub-600">${l.subject}</span><p class="font-bold text-sm">${l.title}</p></div><div>${done ? `<span class="text-xs font-bold text-emerald-700 mr-2">✓ Completed</span><button type="button" onclick="resetLessonCompletion('${l.id}','${stu.id}')" class="px-2.5 py-1 rounded border text-xs">↺ Reopen</button>` : '<span class="text-xs text-slate-400">Pending</span>'}</div></div>`; }).join("")}</div>` : ''}
-              ${studentProfileSubTab === "reading-log" ? renderParentStudentReadingLogPanel(stu) : ''}
-            ${studentProfileSubTab === "activities-hours" ? renderParentStudentActivitiesPanel(stu) : ''}
-            ${studentProfileSubTab === "annual-export" ? `<div class="grid sm:grid-cols-2 gap-3">${getStudentSubjects(stu).map(subj => `<div class="p-4 rounded-2xl border bg-white flex justify-between items-center"><strong>${subj}</strong><button type="button" onclick="const w=window.open('','_blank'); w.document.write(buildClassPortfolioHTML(getStudentById('${stu.id}'), '${subj}', computeStudentMetrics(getStudentById('${stu.id}')))); w.document.close();" class="px-3 py-1.5 rounded-xl bg-ink text-white text-xs font-bold">🖨 Open / PDF</button></div>`).join("")}</div>` : ''}
-            </div>`;
           })() : ''}
+
+          ${parentTab === "student-records" ? renderParentStudentRecordsSection(getStudentById(inspectedStudentId), computeStudentMetrics(getStudentById(inspectedStudentId)), subs, allStudents) : ''}
 
           ${parentTab === "subjects-hub" ? `
             <div class="grid lg:grid-cols-4 gap-6">
